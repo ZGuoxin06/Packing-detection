@@ -423,8 +423,9 @@ class WebAssetContractTests(unittest.TestCase):
 
     def test_compact_workbench_keeps_controls_without_redundant_polling(self):
         for element_id in ("camera-count-options", "site-count-options", "site-list",
-                           "site-a-select", "site-b-select", "viewers",
-                           "capture-btn", "solve-btn", "write-btn", "dual-panel"):
+                           "site-a-select", "site-b-select", "open-data-folder",
+                           "viewers", "capture-btn", "solve-btn", "write-btn",
+                           "dual-panel"):
             self.assertIn(f'id="{element_id}"', self.html)
         for removed in ("inspector", "inspector-toggle", "advanced-binding-list",
                         "binding-list", "apply-btn", "safety-list", "joint-rows",
@@ -438,6 +439,8 @@ class WebAssetContractTests(unittest.TestCase):
         self.assertIn("Site 表示相机安装位置", self.html)
         self.assertIn("/api/sites", self.js)
         self.assertIn("/api/intrinsics/auto", self.js)
+        self.assertIn("/api/open-folder", self.js)
+        self.assertIn("打开标定数据", self.html)
         for count in ('data-count="1"', 'data-count="2"', 'data-count="4"'):
             self.assertGreaterEqual(self.html.count(count), 2)
 
@@ -783,6 +786,21 @@ class ServerTests(WorkbenchTestCase):
         server.stop()
         self.assertTrue(server._stopped.is_set())
         self.assertEqual(server.socket.fileno(), -1)
+
+    def test_open_data_folder_route(self):
+        core, _hub = self.make_core()
+        server = self.start_server(core)
+        with patch("src.calibration.web_workbench.core.open_in_file_manager") as opener:
+            status, _headers, raw = self.request(
+                server, "/api/open-folder", method="POST", body={})
+        self.assertEqual(status, 200)
+        payload = json.loads(raw.decode("utf-8"))
+        expected = self.root / "calibration_data"
+        self.assertEqual(Path(payload["path"]), expected)
+        self.assertEqual(Path(payload["results_path"]),
+                         self.root / "config" / "calibration_results")
+        self.assertTrue(expected.is_dir())
+        opener.assert_called_once_with(expected)
 
     def test_http_offline_import_and_state_routes(self):
         core, hub = self.make_core()

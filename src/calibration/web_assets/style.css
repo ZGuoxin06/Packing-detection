@@ -78,6 +78,18 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .chip.bad i { background: var(--danger); }
 .chip.safety { color: var(--blue-dark); background: #eef5ff; border-color: #cfe0fb; font-weight: 600; }
 .chip.safety svg { width: 14px; height: 14px; flex: none; }
+.folder-btn {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid #cfe0fb;
+  border-radius: 999px;
+  color: var(--blue-dark);
+  background: #eef5ff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.folder-btn:hover:not(:disabled) { border-color: #a9c6f8; background: #e2edff; }
 
 .connection-banner {
   flex: none;
@@ -490,6 +502,7 @@ body { font-size: var(--fs-base); }
 .brand h1 { font-size: var(--fs-xl); }
 .chip { padding: 6px 10px; font-size: var(--fs-sm); }
 .chip.safety { padding: 5px 10px; color: #475569; background: #f1f5f9; border-color: #e2e8f0; }
+.folder-btn { padding: 6px 10px; font-size: var(--fs-sm); }
 .connection-banner, .connection-banner button { font-size: var(--fs-sm); }
 
 .panel { padding: clamp(13px, .8vw, 18px); }

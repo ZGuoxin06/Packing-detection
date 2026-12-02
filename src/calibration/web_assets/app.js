@@ -1211,6 +1211,7 @@
     $('session-open').disabled = busy;
     $('session-refresh').disabled = busy;
     $('import-open').disabled = busy;
+    $('open-data-folder').disabled = busy;
     ['auto-preview', 'auto-sim-start', 'auto-sim-cancel'].forEach((id) => { $(id).disabled = busy; });
     document.querySelectorAll('.workflow-card').forEach((button) => { button.disabled = busy; });
     const note = $('write-policy-note');
@@ -1495,6 +1496,8 @@
     $('stage-site-a').addEventListener('change', (event) => { ui.siteA = event.target.value; renderSelectionControls(); applySelection(); });
     $('stage-site-b').addEventListener('change', (event) => { ui.siteB = event.target.value; renderSelectionControls(); applySelection(); });
     $('stage-connect-btn').addEventListener('click', () => connectSelectedCameras(true));
+    $('open-data-folder').addEventListener('click', () => runAction('打开标定数据', () =>
+      api('/api/open-folder', { method: 'POST', body: {} })));
     $('side-select').addEventListener('change', (event) => { ui.side = event.target.value; renderSelectionControls(); applySelection(); });
     document.querySelectorAll('#camera-count-options button').forEach((button) => {
       button.addEventListener('click', () => setSites({ camera_count: Number(button.dataset.count) }));

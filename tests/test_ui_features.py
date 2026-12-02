@@ -14,6 +14,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import yaml
+import cv2
+import numpy as np
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
 
@@ -145,6 +147,59 @@ class TrainModelTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--model") + 1], "yolo11x.pt")
         finally:
             tab.close()
+
+    def test_open_weights_folder_creates_and_opens_directory(self):
+        with tempfile.TemporaryDirectory(prefix="getyolo-weights-test-") as tmp:
+            with patch("src.ui.workflow_tabs._root", return_value=tmp), \
+                    patch("src.ui.workflow_tabs.QDesktopServices.openUrl") as open_url:
+                tab = TrainTab(FakeCamera())
+                try:
+                    tab.btn_open_weights.click()
+                    expected = Path(tmp) / "weights"
+                    self.assertTrue(expected.is_dir())
+                    open_url.assert_called_once()
+                    self.assertEqual(
+                        Path(open_url.call_args.args[0].toLocalFile()), expected)
+                finally:
+                    tab.close()
+
+    def test_image_validation_renders_selected_picture(self):
+        class FakeDetector:
+            def __init__(self, model_path):
+                self.model_path = model_path
+
+            def detect(self, image):
+                return [{
+                    "bbox": [1, 2, 10, 12],
+                    "center": (5.5, 7.0),
+                    "class_id": 0,
+                    "class_name": "alpha",
+                    "confidence": 0.9,
+                }]
+
+            def draw_detections(self, image, detections,
+                                font_scale=0.6, thickness=2):
+                return image.copy()
+
+        with tempfile.TemporaryDirectory(prefix="getyolo-image-demo-") as tmp:
+            image_path = Path(tmp) / "sample.png"
+            self.assertTrue(cv2.imwrite(
+                str(image_path),
+                np.full((32, 48, 3), 90, dtype=np.uint8)))
+            tab = TrainTab(FakeCamera())
+            try:
+                with patch("src.ui.workflow_tabs.QFileDialog.getOpenFileName",
+                           return_value=(str(image_path), "")), \
+                        patch("src.ui.workflow_tabs.YOLODetector", FakeDetector):
+                    tab._start_image_demo()
+                self.assertIn("sample.png", tab.image_status.text())
+                self.assertIn("1 个目标", tab.image_status.text())
+                log = tab.log.toPlainText()
+                self.assertIn("[图片验证] sample.png: 1 个目标", log)
+                self.assertIn("alpha×1", log)
+                self.assertFalse(tab.demo_view._source.isNull())
+            finally:
+                tab.close()
 
 
 class XAnyLaunchConfigTests(unittest.TestCase):

@@ -7,8 +7,11 @@ import copy
 import cv2
 import json
 import math
+import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -98,6 +101,16 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value)
     return value
+
+
+def open_in_file_manager(path: Path) -> None:
+    target = str(Path(path))
+    if sys.platform.startswith("win"):
+        os.startfile(target)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", target])
+    else:
+        subprocess.Popen(["xdg-open", target])
 
 
 def _natural_key(text: str) -> list[Any]:
@@ -770,6 +783,22 @@ class WorkbenchCore:
                 "message": detail.get("message") or "内参已自动读取",
                 "intrinsics": copy.deepcopy(normalized),
             }
+
+    def open_data_folder(self) -> dict:
+        target = self.project_root / "calibration_data"
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            open_in_file_manager(target)
+        except OSError as exc:
+            raise CalibrationError(f"无法打开标定数据目录：{exc}") from exc
+        self.log(f"打开标定数据目录：{target}")
+        return {
+            "ok": True,
+            "path": str(target),
+            "results_path": str(self.results_root),
+            "message": (f"已打开 {target.relative_to(self.project_root).as_posix()}；"
+                        f"结果 YAML 在 {self.results_root.relative_to(self.project_root).as_posix()}"),
+        }
 
     def _require_session(self) -> Session:
         if self._session is None:

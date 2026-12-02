@@ -218,6 +218,8 @@ class LocalCalibrationHandler(BaseHTTPRequestHandler):
         if path == "/api/sites":
             return core.set_sites(payload.get("site_count"), payload.get("camera_count"),
                                   payload.get("sites"))
+        if path == "/api/open-folder":
+            return core.open_data_folder()
         if path == "/api/session/new":
             return core.new_session()
         if path == "/api/session/open":
