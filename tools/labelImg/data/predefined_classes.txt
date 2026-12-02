@@ -1,0 +1,9 @@
+blue_cube
+green_cube
+red_cube
+yellow_cube
+box
+bottle
+green
+red
+white

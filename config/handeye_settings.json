@@ -1,0 +1,27 @@
+{
+  "camera": {
+    "fx": 0.0,
+    "fy": 0.0,
+    "cx": 0.0,
+    "cy": 0.0,
+    "k1": 0.0,
+    "k2": 0.0,
+    "p1": 0.0,
+    "p2": 0.0,
+    "k3": 10.0
+  },
+  "board": {
+    "type": "圆点标定板（非对称）",
+    "rows": 11,
+    "columns": 7,
+    "spacing": 11.0,
+    "unit": "毫米"
+  },
+  "handeye": {
+    "pose_source": "导入位姿 TXT",
+    "mounting": "eye_in_hand",
+    "euler_seq": "ZYZ",
+    "method": "Tsai",
+    "feedback_only": true
+  }
+}

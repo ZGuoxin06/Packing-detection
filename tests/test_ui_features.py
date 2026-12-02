@@ -1,0 +1,266 @@
+# -*- coding: utf-8 -*-
+"""主题、合并页、AI 启动配置、训练模型与入口参数回归。"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import yaml
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QApplication
+
+from main_ui import _split_ui_args
+from src.data.xjson_to_voc import convert_directory
+from src.ui import theme
+from src.ui.camera_tabs import CameraWorkspace
+from src.ui.workflow_tabs import TRAIN_MODEL_GROUPS, TrainTab
+from src.ui.xanylabel_tab import XAnyLabelTab
+from src.ui.xanylabeling import prepare_launch
+
+
+class FakeCamera:
+    def __init__(self):
+        self.camera_id = "cam_a"
+        self.connected = False
+        self.width = 640
+        self.height = 360
+        self.calib_profile = "test"
+
+    def get_frame(self):
+        return None
+
+
+class FakeRealSense:
+    def __init__(self):
+        self.camera_id = "cam_b"
+        self.pipeline = None
+        self.rgb_res = (640, 360)
+
+    def get_frames(self):
+        return None, None
+
+
+class EntryAndThemeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_ai_flag_is_removed_before_child_dispatch(self):
+        cleaned, start_ai = _split_ui_args(
+            ["--ai-labeling", "-m", "src.data.train", "--model", "yolo26n.pt"])
+        self.assertTrue(start_ai)
+        self.assertEqual(cleaned, ["-m", "src.data.train", "--model", "yolo26n.pt"])
+
+        cleaned, start_ai = _split_ui_args(
+            ["-m", "src.data.train", "--model", "yolo11n.pt"])
+        self.assertFalse(start_ai)
+        self.assertEqual(cleaned, ["-m", "src.data.train", "--model", "yolo11n.pt"])
+
+    def test_theme_contains_blue_white_tokens_and_readable_font(self):
+        theme.apply(self.app)
+        qss = theme.build_stylesheet()
+        for color in ("#eef4fc", "#2563eb", "#ffffff", "#dfe8f5"):
+            self.assertIn(color, qss)
+        self.assertGreaterEqual(self.app.font().pointSizeF(), 10.0)
+
+
+class CameraWorkspaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_workspace_uses_horizontal_splitter_and_controls_both_timers(self):
+        workspace = CameraWorkspace(FakeCamera(), FakeRealSense())
+        try:
+            self.assertEqual(workspace.splitter.orientation(), Qt.Horizontal)
+            self.assertIs(workspace.camera_tab, workspace.splitter.widget(0))
+            self.assertIs(workspace.collect_tab, workspace.splitter.widget(1))
+            workspace.set_active(True)
+            self.assertTrue(workspace.camera_tab.timer.isActive())
+            self.assertTrue(workspace.collect_tab.timer.isActive())
+            workspace.set_active(False)
+            self.assertFalse(workspace.camera_tab.timer.isActive())
+            self.assertFalse(workspace.collect_tab.timer.isActive())
+        finally:
+            workspace.stop()
+            workspace.close()
+
+
+class TrainModelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_yolo11_and_yolo26_full_sizes_are_available(self):
+        expected = {
+            f"yolo{family}{size}.pt"
+            for family in ("11", "26")
+            for size in ("n", "s", "m", "l", "x")
+        }
+        for family in ("YOLO11", "YOLO26"):
+            sizes = {f"yolo{'11' if family == 'YOLO11' else '26'}{size}.pt"
+                     for size in ("n", "s", "m", "l", "x")}
+            self.assertTrue(sizes.issubset(set(TRAIN_MODEL_GROUPS[family])))
+        tab = TrainTab(FakeCamera())
+        try:
+            items = {tab.model_combo.itemText(i)
+                     for i in range(tab.model_combo.count())}
+            self.assertTrue(expected.issubset(items))
+            self.assertEqual(tab.model_combo.currentText(), "yolo26n.pt")
+            tab.model_combo.setCurrentText("yolo11x.pt")
+            with patch("src.ui.workflow_tabs.ProcessLogger") as logger_cls:
+                logger = logger_cls.return_value
+                logger.is_running = False
+                tab._start_train()
+                args = logger.start.call_args.args[0]
+                self.assertEqual(args[args.index("--model") + 1], "yolo11x.pt")
+        finally:
+            tab.close()
+
+
+class XAnyLaunchConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="getyolo-ai-test-")
+        self.root = Path(self.temp.name)
+        (self.root / "dataset").mkdir()
+        (self.root / "dataset" / "dataset.yaml").write_text(
+            yaml.safe_dump({"names": {0: "alpha", 1: "beta"}}),
+            encoding="utf-8",
+        )
+        self.exe = self.root / "anylabeling.exe"
+        self.exe.write_bytes(b"exe")
+        self.model = self.root / "weights" / "run1" / "best.onnx"
+        self.model.parent.mkdir(parents=True)
+        self.model.write_bytes(b"onnx")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_manual_mode_has_no_custom_model(self):
+        config = prepare_launch(str(self.exe), None, root=str(self.root))
+        self.assertEqual(config.display_name, "纯手工标注（无预标注模型）")
+        self.assertEqual(config.model_config_path, "")
+        app_config = yaml.safe_load(Path(config.app_config_path).read_text(
+            encoding="utf-8"))
+        self.assertEqual(app_config["custom_models"], [])
+        self.assertEqual(Path(config.labels_path).read_text(
+            encoding="utf-8").splitlines(), ["alpha", "beta"])
+        self.assertIn("--config", config.args)
+
+    def test_onnx_mode_registers_newest_model(self):
+        config = prepare_launch(str(self.exe), str(self.model), root=str(self.root))
+        self.assertIn("GeYolo run1", config.display_name)
+        model = yaml.safe_load(Path(config.model_config_path).read_text(
+            encoding="utf-8"))
+        self.assertEqual(model["model_path"], str(self.model))
+        self.assertEqual(model["classes"], ["alpha", "beta"])
+
+
+class XAnyLabelTabTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_starts_without_onnx_model(self):
+        temp = tempfile.TemporaryDirectory(prefix="getyolo-ai-ui-")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        (root / "dataset").mkdir()
+        (root / "dataset" / "dataset.yaml").write_text(
+            yaml.safe_dump({"names": {0: "alpha"}}), encoding="utf-8")
+        exe = root / "anylabeling.exe"
+        exe.write_bytes(b"exe")
+        config = prepare_launch(str(exe), None, root=str(root))
+        proc = MagicMock()
+        proc.poll.return_value = None
+        settings = MagicMock()
+        settings.value.return_value = ""
+        with patch("src.ui.xanylabel_tab.QSettings", return_value=settings), \
+                patch("src.ui.xanylabel_tab.list_onnx_models", return_value=[]), \
+                patch("src.ui.xanylabel_tab.prepare_launch",
+                      return_value=config) as prepare, \
+                patch("src.ui.xanylabel_tab.launch_gui",
+                      return_value=proc) as launch, \
+                patch("src.ui.xanylabel_tab.QMessageBox.warning") as warning, \
+                patch("src.ui.xanylabel_tab.QMessageBox.critical") as critical:
+            tab = XAnyLabelTab()
+            try:
+                tab.exe_edit.setText(str(exe))
+                tab.start_xanylabeling()
+                prepare.assert_called_once()
+                self.assertIsNone(prepare.call_args.args[1])
+                warning.assert_not_called()
+                critical.assert_not_called()
+                launch.assert_called_once()
+            finally:
+                tab.shutdown()
+                tab.close()
+
+
+class JsonToVocTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="getyolo-json-test-")
+        self.root = Path(self.temp.name)
+        dataset = self.root / "dataset"
+        (dataset / "images").mkdir(parents=True)
+        (dataset / "labels_xanylabel").mkdir()
+        (dataset / "dataset.yaml").write_text(
+            yaml.safe_dump({"names": {0: "alpha", 1: "beta"}}), encoding="utf-8")
+        (dataset / "images" / "sample.jpg").write_bytes(b"image")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_json(self, shapes):
+        data = {
+            "imagePath": "../../outside.jpg",
+            "imageWidth": 100,
+            "imageHeight": 80,
+            "shapes": shapes,
+        }
+        (self.root / "dataset" / "labels_xanylabel" / "sample.json").write_text(
+            json.dumps(data), encoding="utf-8")
+
+    def test_rectangle_polygon_clamping_and_existing_xml(self):
+        self.write_json([
+            {"label": "alpha", "shape_type": "rectangle",
+             "points": [[-5, -2], [120, 90]]},
+            {"label": "beta", "shape_type": "polygon",
+             "points": [[10, 10], [20, 10], [20, 20]]},
+            {"label": "alpha", "shape_type": "point", "points": [[1, 1]]},
+        ])
+        result = convert_directory(root=str(self.root))
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(result.converted, 1)
+        self.assertEqual(result.ignored_shapes, 1)
+        self.assertEqual(result.clamped_shapes, 1)
+        xml = self.root / "dataset" / "labels" / "sample.xml"
+        root = ET.parse(xml).getroot()
+        self.assertEqual([obj.findtext("name") for obj in root.findall("object")],
+                         ["alpha", "beta"])
+        self.assertEqual(root.findall("object")[0].findtext("bndbox/xmax"), "100")
+        xml.write_text("keep", encoding="utf-8")
+        result = convert_directory(root=str(self.root))
+        self.assertEqual(result.skipped_existing, 1)
+        self.assertEqual(xml.read_text(encoding="utf-8"), "keep")
+
+    def test_unknown_class_aborts_before_writing(self):
+        self.write_json([
+            {"label": "missing", "shape_type": "rectangle",
+             "points": [[1, 1], [10, 10]]},
+        ])
+        result = convert_directory(root=str(self.root))
+        self.assertFalse(result.ok)
+        self.assertFalse((self.root / "dataset" / "labels" / "sample.xml").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,23 @@
+# GeYolo 跨平台直接依赖（Python 3.10）
+# Windows CUDA：pip install -r requirements-windows.txt
+# Ubuntu CPU：pip install -r requirements-linux.txt
+#
+# 非 pip 依赖：
+# 1. 海康 MVS：Windows 安装官方 MVS；Ubuntu 安装官方 Linux MVS 并设置
+#    GETYOLO_MVS_PYTHON / GETYOLO_MVS_LIB。缺少 SDK 时程序仍可无相机启动。
+# 2. Intel RealSense：安装 RealSense runtime、udev 规则并配置 USB 权限。
+# 3. Pallas：仅使用随包 x86-64 Linux SDK；现场检查 .so 执行权限和 ldd 依赖。
+
+PyQt5==5.15.11
+PyQtWebEngine==5.15.7
+numpy==2.2.6
+opencv-python==4.13.0.92
+opencv-contrib-python==4.13.0.92
+scipy==1.15.3
+pyrealsense2==2.58.2.10647
+open3d==0.19.0
+lxml==6.1.1
+PyYAML==6.0.3
+onnx==1.22.0
+onnxruntime==1.23.2
+ultralytics==8.4.71

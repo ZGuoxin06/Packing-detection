@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.venv/
+venv/
+
+# IDE / local metadata
+.idea/
+.vscode/
+.qoder/
+.screenshots/
+
+# Runtime data
+output/
+calibration_data/
+config/calibration_results/
+*.log
+*.sqlite
+*.sqlite3
+
+# Datasets and model artifacts
+dataset/*
+!dataset/dataset.yaml
+weights/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.npy
+
+# Secrets / local environment
+.env
+.env.*
+*.pem
+*.key

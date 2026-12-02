@@ -1,0 +1,21 @@
+# YOLO 训练数据集配置
+# 在项目根目录下运行 train.py 时，path 相对项目根解析:
+#   train -> dataset/images/train   val -> dataset/images/val
+#   标注   -> dataset/labels/train  dataset/labels/val
+# 若从其他目录运行，请改用绝对路径
+path: ./dataset
+train: images/train
+val: images/val
+
+# 类别顺序 = YOLO 标注索引，新增类别必须追加在最后、不可插队
+# （由 src/data/build_dataset.py 从 XML 转换标注时使用）
+names:
+  0: blue_cube
+  1: green_cube
+  2: red_cube
+  3: yellow_cube
+  4: box
+  5: bottle
+  6: green
+  7: red
+  8: white

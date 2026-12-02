@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "说明": "2D 相机实例表。role=primary_2d 是工作台与 main_system 用的那台。新增一路 2D 就往 cameras 里再加一条，driver 必须已在 src/cameras/camera_base.py 的 DRIVERS 中登记。resolution 为 [宽, 高]（省略则用相机当前值），calib_profile 决定该相机读哪份手眼标定档案。本文件缺失或损坏时程序回退到内置默认（等同重构前写死的值）。",
+  "cameras": [
+    {
+      "id": "cam_a",
+      "driver": "hikvision",
+      "role": "primary_2d",
+      "device_index": 0,
+      "resolution": [2592, 1944],
+      "color_boost": 1.5,
+      "exposure_us": 18000,
+      "gain_db": 10.0,
+      "calib_profile": "default"
+    }
+  ]
+}

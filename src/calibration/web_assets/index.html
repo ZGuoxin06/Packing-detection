@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>GeYolo 标定工作台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs>
+        <rect x="2" y="2" width="44" height="44" rx="13" fill="url(#lg)"/>
+        <circle cx="24" cy="24" r="10.5" fill="none" stroke="#fff" stroke-width="2.4"/>
+        <circle cx="24" cy="24" r="3.2" fill="#fff"/>
+        <path d="M24 8.5v4M24 35.5v4M8.5 24h4M35.5 24h4" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+      <h1>GeYolo 标定</h1>
+    </div>
+    <div class="top-status">
+      <span class="chip" id="chip-left"><i></i><span>左臂未连接</span></span>
+      <span class="chip" id="chip-right"><i></i><span>右臂未连接</span></span>
+      <button class="ghost inspector-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false">结果与质量</button>
+      <span class="chip safety" title="机械臂仅反馈位姿；求解不写文件，写入需确认。">只读</span>
+    </div>
+  </header>
+
+  <div id="connection-banner" class="connection-banner" role="status" hidden>
+    <strong>后端连接异常</strong><span id="connection-message">正在连接本地服务…</span><button id="retry-state" type="button">重试</button>
+  </div>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head"><h2>样本集</h2><span class="badge" id="session-badge">未载入</span></div>
+        <div class="session-top">
+          <button class="mini-btn" id="session-new" type="button">新建</button>
+          <button class="mini-btn" id="session-open" type="button">打开</button>
+          <button class="mini-btn" id="session-refresh" type="button">刷新</button>
+          <button class="mini-btn" id="import-open" type="button">离线导入</button>
+        </div>
+        <dl class="session-details">
+          <div><dt>目录</dt><dd class="mono" id="session-dir">—</dd></div>
+          <div><dt>样本</dt><dd id="session-records">0 / —</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>标定流程</h2></div>
+        <div id="workflow-list" class="workflow-list"></div>
+        <div class="field" id="field-side" hidden>
+          <label for="side-select">目标臂</label>
+          <select id="side-select"><option value="left">左臂基座</option><option value="right">右臂基座</option></select>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>相机与配置</h2><span class="hint" id="camera-count">0 台</span></div>
+        <div class="field"><label for="camera-a-select">相机 A</label><select id="camera-a-select"></select></div>
+        <div class="field" id="field-camera-b" hidden><label for="camera-b-select">相机 B</label><select id="camera-b-select"></select></div>
+        <div class="binding-list" id="binding-list"></div>
+        <details class="advanced-bindings">
+          <summary>高级绑定</summary>
+          <div class="binding-list" id="advanced-binding-list"></div>
+        </details>
+        <p class="selection-note" id="selection-note"></p>
+        <div class="field compact-field"><label for="board-pitch">板点距（mm）</label><input id="board-pitch" type="number" min="0.5" max="500" step="0.01" value="8"></div>
+        <p class="footnote" id="pose-source-note">位姿源：自动</p>
+        <div id="camera-list" class="camera-list"></div>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="stage-bar">
+        <div class="stage-bar-main">
+          <div class="stage-title"><h2>实时画面</h2></div>
+          <span class="badge" id="workflow-badge">未应用</span>
+        </div>
+        <div class="stage-camera-bar" id="stage-camera-bar">
+          <div class="stage-camera-field">
+            <span>相机 A</span>
+            <select id="stage-camera-a" aria-label="顶部相机A"></select>
+            <span class="stage-cam-state" id="stage-cam-a-state">未连接</span>
+          </div>
+          <div class="stage-camera-field" id="stage-camera-b-field" hidden>
+            <span>相机 B</span>
+            <select id="stage-camera-b" aria-label="顶部相机B"></select>
+            <span class="stage-cam-state" id="stage-cam-b-state">未连接</span>
+          </div>
+          <button class="ghost" id="stage-connect-btn" type="button">连接相机</button>
+        </div>
+        <div class="stage-error" id="stage-error" hidden></div>
+      </div>
+      <div id="viewers" class="viewers"><div class="viewer-empty">正在连接本地标定服务…</div></div>
+
+      <section class="panel capture-panel" id="capture-panel">
+        <div class="capture-row">
+          <div class="progress"><div class="progress-bar"><span id="progress-fill"></span></div><span class="progress-label" id="progress-label">0 / —</span></div>
+        </div>
+        <div class="actions">
+          <button class="primary" id="capture-btn" type="button">采集样本</button>
+          <button class="ghost" id="solve-btn" type="button">仅求解</button>
+          <button class="success" id="write-btn" type="button">写入结果</button>
+          <button class="ghost" id="rotate-btn" type="button">标记点旋转 90°</button>
+        </div>
+        <div class="inline-notice" id="write-policy-note" hidden></div>
+      </section>
+
+      <details class="stage-details" id="stage-details">
+        <summary>机械臂反馈与日志</summary>
+        <div class="stage-details-body">
+          <section class="panel">
+            <div class="panel-head"><h2>机械臂反馈</h2><span class="badge readonly-badge">只读</span></div>
+            <div id="arm-cards" class="arm-state"></div>
+          </section>
+          <section class="panel logs-panel">
+            <div class="panel-head"><h2>运行日志</h2><span class="hint" id="log-count">0 条</span></div>
+            <div id="log-list" class="log-list" aria-live="polite"></div>
+          </section>
+        </div>
+      </details>
+    </section>
+
+    <aside class="inspector" id="inspector" aria-label="结果与质量">
+      <div class="inspector-drawer-head"><b>结果与质量</b><button class="mini-btn" id="inspector-close" type="button">关闭</button></div>
+      <section class="panel">
+        <div class="panel-head"><h2>样本与质量</h2><span class="badge" id="solution-badge">未求解</span></div>
+        <dl class="stat-grid">
+          <div><dt>有效样本</dt><dd id="stat-samples">0</dd></div>
+          <div><dt>下限 / 目标</dt><dd id="stat-target">— / —</dd></div>
+          <div><dt>图像尺寸</dt><dd id="stat-size">—</dd></div>
+          <div><dt>帧率 / 帧龄</dt><dd id="stat-fps">—</dd></div>
+        </dl>
+        <div class="quality-block"><h3>质量与警告</h3><div id="quality-list" class="quality-list"></div></div>
+        <div class="token-block"><span>确认 token</span><code id="token-status">未签发</code></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>标定结果</h2></div>
+        <div id="result-list" class="result-list"></div>
+      </section>
+
+      <section class="panel" id="dual-panel" hidden>
+        <div class="panel-head"><h2>双臂组合</h2></div>
+        <div id="dual-list" class="dual-list"></div>
+      </section>
+
+      <details class="panel diagnostics">
+        <summary>诊断与工具</summary>
+        <div class="diagnostics-body">
+          <div class="actions compact">
+            <button class="mini-btn" id="auto-preview" type="button">历史姿态</button>
+            <button class="mini-btn" id="auto-sim-start" type="button">数学模拟</button>
+            <button class="mini-btn" id="auto-sim-cancel" type="button">取消</button>
+          </div>
+          <pre id="auto-sim-status" class="code-block">尚未运行</pre>
+          <pre id="auto-preview-result" class="code-block">仅展示历史样本，不可执行。</pre>
+          <p class="footnote">模拟仅生成数学位姿，不代表视觉、碰撞或真机精度。</p>
+        </div>
+      </details>
+
+    </aside>
+  </main>
+
+  <div class="toast-wrap" id="toast-wrap" aria-live="polite"></div>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head"><h3 id="modal-title">结果</h3><button class="icon-btn" id="modal-close" type="button" aria-label="关闭">×</button></div>
+      <pre id="modal-body"></pre>
+      <div class="modal-foot"><span id="modal-foot"></span><button class="mini-btn" id="modal-copy" type="button">复制</button></div>
+    </div>
+  </div>
+
+  <div class="modal" id="session-modal" hidden>
+    <div class="modal-card session-card">
+      <div class="modal-head"><h3>打开样本集</h3><button class="icon-btn" id="session-modal-close" type="button" aria-label="关闭">×</button></div>
+      <div class="dataset-list" id="dataset-list"></div>
+      <div class="modal-foot"><span id="dataset-foot"></span><button class="mini-btn" id="dataset-reload" type="button">刷新列表</button></div>
+    </div>
+  </div>
+
+  <div class="modal" id="import-modal" hidden>
+    <form class="modal-card import-card" id="import-form">
+      <div class="modal-head"><h3>离线导入</h3><button class="icon-btn" id="import-close" type="button" aria-label="关闭">×</button></div>
+      <div class="import-body">
+        <p class="footnote">图片与位姿按文件名对应；支持 TXT / CSV / JSON 位姿和可选内参 JSON。</p>
+        <div class="field"><label for="import-workflow">流程</label><select id="import-workflow" required></select></div>
+        <div class="form-grid">
+          <div class="field"><label for="import-camera-a">相机 A</label><select id="import-camera-a" required></select></div>
+          <div class="field" id="import-field-b"><label for="import-camera-b">相机 B</label><select id="import-camera-b"></select></div>
+          <div class="field" id="import-field-side"><label for="import-side">目标臂</label><select id="import-side"><option value="left">左臂</option><option value="right">右臂</option></select></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label for="import-pitch">板点距（mm）</label><input id="import-pitch" type="number" min="0.5" max="500" step="0.01" value="8" required></div>
+          <div class="field"><label for="import-euler">欧拉角顺序</label><input id="import-euler" type="text" value="xyz" maxlength="12" required></div>
+        </div>
+        <div class="field"><label for="import-files">样本图片（可多选）</label><input id="import-files" type="file" accept="image/*" multiple required></div>
+        <div class="field"><label for="import-pose">位姿文件（双目可省略）</label><input id="import-pose" type="file" accept=".txt,.csv,.json"></div>
+        <div class="field"><label for="import-intrinsics">内参 JSON（可选）</label><input id="import-intrinsics" type="file" accept=".json,application/json"></div>
+        <div id="import-files-summary" class="file-summary">尚未选择文件</div>
+      </div>
+      <div class="modal-foot"><button class="ghost" id="import-cancel" type="button">取消</button><button class="primary" id="import-submit" type="submit">开始导入</button></div>
+    </form>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
