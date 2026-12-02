@@ -215,8 +215,11 @@ class LocalCalibrationHandler(BaseHTTPRequestHandler):
         if path == "/api/select":
             return core.select(payload.get("workflow", ""), payload.get("camera_a", ""),
                                payload.get("camera_b", ""), payload.get("side", "left"))
-        if path == "/api/bind":
-            return core.bind(payload)
+        if path == "/api/sites":
+            return core.set_sites(payload.get("site_count"), payload.get("camera_count"),
+                                  payload.get("sites"))
+        if path == "/api/open-folder":
+            return core.open_data_folder()
         if path == "/api/session/new":
             return core.new_session()
         if path == "/api/session/open":
@@ -254,6 +257,8 @@ class LocalCalibrationHandler(BaseHTTPRequestHandler):
             return core.disconnect_robot(str(payload.get("side") or ""))
         if path == "/api/intrinsics":
             return core.set_intrinsics(str(payload.get("camera_id") or ""), payload.get("intrinsics") or {})
+        if path == "/api/intrinsics/auto":
+            return core.auto_intrinsics(str(payload.get("camera_id") or ""))
         if path == "/api/auto/preview":
             return core.auto_preview()
         if path == "/api/auto/simulation/start":

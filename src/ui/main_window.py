@@ -11,7 +11,6 @@ from config import PROJECT_ROOT
 from src.cameras import RealSenseCamera, create_camera
 from src.cameras.camera_hub import CameraHub
 from src.ui.camera_tabs import CameraWorkspace
-from src.ui.tcp_tab import TCPTab
 from src.ui.workflow_tabs import CalibrationTab, TrainTab
 from src.ui.xanylabel_tab import XAnyLabelTab
 
@@ -43,13 +42,12 @@ class MainWindow(QMainWindow):
         self.label_coordinates.hide()
 
         self.tabs = QTabWidget(self)
-        self.workspace = CameraWorkspace(self.hik, self.d435)
+        self.workspace = CameraWorkspace(self.camera_hub)
         self.camera_tab = self.workspace.camera_tab
         self.collect_tab = self.workspace.collect_tab
         self.calib_tab = CalibrationTab(
             camera_hub=self.camera_hub, project_root=PROJECT_ROOT, parent=self)
-        self.train_tab = TrainTab(self.hik)
-        self.tcp_tab = TCPTab()
+        self.train_tab = TrainTab(self.hik, camera_hub=self.camera_hub)
         self.labelimg_tab = self._create_labelimg_tab()
         self.xanylabel_tab = XAnyLabelTab()
 
@@ -59,7 +57,6 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(self.labelimg_tab, "标注")
         self.tabs.addTab(self.xanylabel_tab, "AI 标注")
         self.tabs.addTab(self.train_tab, "YOLO 训练")
-        self.tabs.addTab(self.tcp_tab, "TCP")
 
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self._on_tab_changed(0)
@@ -106,10 +103,8 @@ class MainWindow(QMainWindow):
             self.xanylabel_tab.shutdown()
         if hasattr(self, "calib_tab") and hasattr(self.calib_tab, "shutdown"):
             self.calib_tab.shutdown()
-        if self.hik.connected:
-            self.hik.disconnect()
+        if hasattr(self, "camera_hub"):
+            self.camera_hub.shutdown()
         if self.d435.pipeline:
             self.d435.stop()
-        if hasattr(self, "tcp_tab") and hasattr(self.tcp_tab, "_stop"):
-            self.tcp_tab._stop()
         super().closeEvent(event)

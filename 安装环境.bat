@@ -61,6 +61,10 @@ if defined PY ("%PY%" -c "import PyQt5,PyQt5.QtWebEngineWidgets,cv2,numpy,ultral
 if not defined PY (python -c "import PyQt5,PyQt5.QtWebEngineWidgets,cv2,numpy,ultralytics,pyrealsense2,open3d,lxml,yaml,torch;print('OK  torch',torch.__version__,'| CUDA 可用:',torch.cuda.is_available())")
 
 echo.
+echo [可选] 海康 MVS 检查（缺失不影响电脑摄像头和其他功能）
+if defined PY ("%PY%" scripts\check_mvs.py) else (python scripts\check_mvs.py)
+
+echo.
 echo 完成后双击 启动工作台.bat。
 echo 注意：脚本只安装 pip 依赖，不安装相机 SDK 或 USB 驱动。
 echo   1. 2D 相机安装官方 MVS；也可把 MVS\MvImport 和 MVS\Runtime\Win64_x64 放到项目根目录。

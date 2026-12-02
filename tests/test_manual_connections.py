@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""无硬件 UI 回归：显式连接、共享相机所有权与 TCP endpoint 持久化。"""
+"""无硬件 UI 回归：显式连接与共享相机所有权。"""
 
-import json
 import os
 import sys
 import tempfile
@@ -13,16 +12,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
-from PyQt5.QtNetwork import QTcpSocket
 from PyQt5.QtWidgets import QApplication
 
 from src.calibration.web_workbench.core import WorkbenchCore
 from src.calibration.web_workbench.models import CalibrationError
 from src.cameras.camera_hub import CameraHub
-from src.ui.camera_tabs import CameraTab
+from src.ui.camera_grid import CameraGrid
 from src.ui.main_window import MainWindow
 from src.ui.process_runner import PROJECT_ROOT_ENV
-from src.ui.tcp_tab import TCPTab
 from src.ui.workflow_tabs import CalibrationTab, TrainTab
 
 
@@ -55,6 +52,17 @@ class FakeCamera:
         if not self.connected:
             return None
         return np.zeros((self.height, self.width, 3), dtype=np.uint8)
+
+
+class MemorySettings:
+    def __init__(self):
+        self.values = {}
+
+    def value(self, key, default=None, **_kwargs):
+        return self.values.get(key, default)
+
+    def setValue(self, key, value):
+        self.values[key] = value
 
 
 class FakeRealSense:
@@ -119,7 +127,7 @@ class ManualConnectionTests(unittest.TestCase):
                 patch.object(MainWindow, "_create_labelimg_tab", return_value=None):
             window = MainWindow()
             try:
-                self.assertEqual(window.tabs.count(), 5)
+                self.assertEqual(window.tabs.count(), 4)
                 self.assertIs(window.train_tab.cam, cam)
                 self.assertIs(window.calib_tab.camera_hub, window.camera_hub)
                 for index in range(window.tabs.count()):
@@ -130,7 +138,6 @@ class ManualConnectionTests(unittest.TestCase):
                 self.assertEqual(cam.disconnect_calls, 0)
                 self.assertEqual(d435.start_calls, 0)
                 self.assertEqual(d435.stop_calls, 0)
-                self.assertEqual(window.tcp_tab.socket.state(), QTcpSocket.UnconnectedState)
             finally:
                 window.close()
 
@@ -138,24 +145,28 @@ class ManualConnectionTests(unittest.TestCase):
         cam = FakeCamera()
         d435 = FakeRealSense()
         hub = CameraHub({"cam_a": cam, "cam_b": d435}, project_root=self.root)
-        camera_tab = CameraTab(cam, d435)
+        with patch("src.ui.camera_grid.sdk_status",
+                   return_value={"available": True, "sdk_path": "",
+                                 "dll_path": "", "error": ""}):
+            grid = CameraGrid(hub, settings=MemorySettings())
         with patch("src.ui.workflow_tabs.QWebEngineView.setUrl"), \
                 patch("src.ui.workflow_tabs.QWebEngineView.page"):
             calibration = CalibrationTab(camera_hub=hub, project_root=self.root)
         try:
-            camera_tab.set_active(True)
+            grid.set_active(True)
             calibration.set_active(True)
             self.app.processEvents()
             self.assertEqual(cam.connect_calls, 0)
             self.assertEqual(d435.start_calls, 0)
+            self.assertEqual(grid.active_camera_id(), "cam_a")
 
-            camera_tab.btn_hik_connect.click()
-            self.assertTrue(camera_tab._owns_camera)
+            grid.cards[0].btn_connect.click()
             self.assertEqual(cam.connect_calls, 1)
+            self.assertTrue(cam.connected)
             self.assertTrue(calibration.core.camera_hub.connect("cam_a", owner="web"))
             self.assertEqual(cam.connect_calls, 1)
 
-            camera_tab.set_active(False)
+            grid.set_active(False)
             calibration.set_active(False)
             self.assertTrue(cam.connected)
             self.assertEqual(cam.disconnect_calls, 0)
@@ -164,13 +175,14 @@ class ManualConnectionTests(unittest.TestCase):
             self.assertTrue(cam.connected)
             self.assertEqual(cam.disconnect_calls, 0)
 
-            camera_tab.btn_hik_disconnect.click()
+            grid.cards[0].btn_disconnect.click()
             self.assertFalse(cam.connected)
             self.assertEqual(cam.disconnect_calls, 1)
         finally:
             calibration.shutdown()
             calibration.close()
-            camera_tab.close()
+            grid.shutdown()
+            grid.close()
 
     def test_web_camera_connect_becomes_owner_and_disconnects(self):
         cam = FakeCamera()
@@ -266,66 +278,34 @@ class ManualConnectionTests(unittest.TestCase):
                 tab._stop_demo()
                 tab.close()
 
-    def test_tcp_constructor_validation_and_successful_endpoint_persistence(self):
-        with patch("src.ui.tcp_tab.QTcpSocket.connectToHost") as connect_host:
-            tab = TCPTab()
+    def test_train_demo_switches_to_selected_camera(self):
+        cam_a = FakeCamera(connected=True)
+        cam_c = FakeCamera(connected=True)
+        cam_c.camera_id = "cam_c"
+        hub = CameraHub({"cam_a": cam_a, "cam_c": cam_c},
+                        project_root=self.root)
+        detector = patch("src.ui.workflow_tabs.YOLODetector",
+                         return_value=type("Detector", (), {
+                             "detect": lambda self, frame: [],
+                             "draw_detections": lambda self, frame, dets, **kw: frame,
+                         })())
+        with detector:
+            tab = TrainTab(cam_a, camera_hub=hub)
             try:
-                self.assertEqual(tab.socket.state(), QTcpSocket.UnconnectedState)
-                self.assertEqual(tab.ip_edit.text(), "")
-                self.assertEqual(tab.port_edit.text(), "")
-                self.assertEqual(tab.trigger_edit.text(), "")
-                connect_host.assert_not_called()
-
-                with patch("src.ui.tcp_tab.QMessageBox.warning"):
-                    tab._connect()
-                connect_host.assert_not_called()
-
-                for port in ("0", "65536", "abc"):
-                    tab.port_edit.setText(port)
-                    with patch("src.ui.tcp_tab.QMessageBox.warning"):
-                        tab._connect()
-                connect_host.assert_not_called()
-
-                tab.ip_edit.setText("10.20.30.40")
-                tab.port_edit.setText("2345")
-                tab._connect()
-                connect_host.assert_called_once_with("10.20.30.40", 2345)
-                endpoint = self.root / "config" / "tcp_settings.json"
-                self.assertFalse(endpoint.exists())
-
-                tab._on_connected()
-                self.assertEqual(
-                    json.loads(endpoint.read_text(encoding="utf-8")),
-                    {"address": "10.20.30.40", "port": 2345})
-
-                connect_host.reset_mock()
-                tab._field_rows[0]["name"].setText("width")
-                tab._field_rows[0]["value"].setText("12.5")
-                with patch("src.ui.tcp_tab.QMessageBox.information"):
-                    tab._save()
-                connect_host.assert_not_called()
-                results = self.root / "calibration_data" / "tcp_fields.json"
-                self.assertEqual(json.loads(results.read_text(encoding="utf-8"))["fields"][0]["value"],
-                                 12.5)
+                items = [tab.demo_camera.itemData(i)
+                         for i in range(tab.demo_camera.count())]
+                self.assertIn("cam_a", items)
+                self.assertIn("cam_c", items)
+                tab.demo_camera.setCurrentIndex(
+                    tab.demo_camera.findData("cam_c"))
+                tab._start_demo()
+                self.assertIs(tab._demo_hub, hub)
+                self.assertEqual(tab._demo_camera_id, "cam_c")
+                self.assertTrue(tab._demo_timer.isActive())
             finally:
-                tab._stop()
+                tab._stop_demo()
                 tab.close()
-
-    def test_tcp_restores_saved_endpoint_without_connecting(self):
-        endpoint = self.root / "config" / "tcp_settings.json"
-        endpoint.parent.mkdir(parents=True, exist_ok=True)
-        endpoint.write_text(json.dumps({"address": "10.0.0.8", "port": 4001}),
-                            encoding="utf-8")
-        with patch("src.ui.tcp_tab.QTcpSocket.connectToHost") as connect_host:
-            tab = TCPTab()
-            try:
-                self.assertEqual(tab.ip_edit.text(), "10.0.0.8")
-                self.assertEqual(tab.port_edit.text(), "4001")
-                self.assertEqual(tab.socket.state(), QTcpSocket.UnconnectedState)
-                connect_host.assert_not_called()
-            finally:
-                tab._stop()
-                tab.close()
+                hub.shutdown()
 
     def test_child_process_environment_uses_only_getyolo_root(self):
         from src.ui.process_runner import _child_env

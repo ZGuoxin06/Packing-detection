@@ -52,17 +52,33 @@ _MVS_LOAD_ERROR = ""
 if os.name == "nt":
     _LOCAL_SDK = os.path.join(_BUNDLED_MVS, "MvImport")
     _LOCAL_DLL = os.path.join(_BUNDLED_MVS, "Runtime", "Win64_x64")
-    MVS_SDK_PATH = _LOCAL_SDK if os.path.isdir(_LOCAL_SDK) and os.path.isdir(_LOCAL_DLL) \
-        else r"D:\MVS\Development\Samples\Python\MvImport"
-    MVS_DLL_PATH = _LOCAL_DLL if os.path.isdir(_LOCAL_DLL) \
-        else r"C:\Program Files (x86)\Common Files\MVS\Runtime\Win64_x64"
-    if not os.path.isdir(MVS_DLL_PATH):
-        for _cand in (r"C:\Program Files\Common Files\MVS\Runtime\Win64_x64",
-                      r"D:\MVS\Runtime\Win64_x64",
-                      r"D:\MVS\Development\Bin\win64"):
-            if os.path.isdir(_cand):
-                MVS_DLL_PATH = _cand
-                break
+    _sdk_candidates = (
+        os.environ.get("GETYOLO_MVS_PYTHON", ""),
+        _LOCAL_SDK,
+        r"D:\MVS\Development\Samples\Python\MvImport",
+        r"C:\Program Files (x86)\MVS\Development\Samples\Python\MvImport",
+        r"C:\Program Files\MVS\Development\Samples\Python\MvImport",
+    )
+    MVS_SDK_PATH = next(
+        (path for path in _sdk_candidates if path and os.path.isdir(path)),
+        r"D:\MVS\Development\Samples\Python\MvImport",
+    )
+    _dll_candidates = (
+        os.environ.get("GETYOLO_MVS_LIB", ""),
+        _LOCAL_DLL,
+        r"C:\Program Files (x86)\Common Files\MVS\Runtime\Win64_x64",
+        r"C:\Program Files\Common Files\MVS\Runtime\Win64_x64",
+        r"C:\Program Files (x86)\MVS\Runtime\Win64_x64",
+        r"C:\Program Files\MVS\Runtime\Win64_x64",
+        r"D:\MVS\Runtime\Win64_x64",
+        r"D:\MVS\Development\Bin\win64",
+    )
+    MVS_DLL_PATH = next(
+        (path for path in _dll_candidates
+         if path and os.path.isfile(os.path.join(path, "MvCameraControl.dll"))),
+        next((path for path in _dll_candidates if path and os.path.isdir(path)),
+             r"C:\Program Files (x86)\Common Files\MVS\Runtime\Win64_x64"),
+    )
     if os.path.isdir(MVS_DLL_PATH):
         os.add_dll_directory(MVS_DLL_PATH)
         os.environ["PATH"] = MVS_DLL_PATH + os.pathsep + os.environ.get("PATH", "")
@@ -85,6 +101,7 @@ if os.path.isdir(MVS_SDK_PATH) and MVS_SDK_PATH not in sys.path:
 
 
 # ============ 导入SDK ============
+SDK_IMPORT_ERROR = ""
 try:
     from MvCameraControl_class import *
     from CameraParams_const import *
@@ -93,9 +110,24 @@ try:
     from PixelType_header import *
     MVSDK_AVAILABLE = True
 except (ImportError, OSError) as e:
+    SDK_IMPORT_ERROR = str(e)
     print(f"海康SDK导入失败: {e}")
     print(f"请检查路径: {MVS_SDK_PATH}")
     MVSDK_AVAILABLE = False
+
+
+def sdk_status():
+    """返回海康 MVS 加载状态，不访问相机硬件。"""
+    dll_exists = bool(
+        os.name != "nt"
+        or os.path.isfile(os.path.join(MVS_DLL_PATH, "MvCameraControl.dll")))
+    return {
+        "available": bool(MVSDK_AVAILABLE),
+        "sdk_path": MVS_SDK_PATH,
+        "dll_path": MVS_DLL_PATH,
+        "dll_exists": dll_exists,
+        "error": SDK_IMPORT_ERROR,
+    }
 
 
 class HikVisionCamera(Camera2DBase):

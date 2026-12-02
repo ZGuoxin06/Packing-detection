@@ -14,11 +14,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import yaml
+import cv2
+import numpy as np
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication
 
 from main_ui import _split_ui_args
 from src.data.xjson_to_voc import convert_directory
+from src.cameras.camera_hub import CameraHub
 from src.ui import theme
 from src.ui.camera_tabs import CameraWorkspace
 from src.ui.workflow_tabs import TRAIN_MODEL_GROUPS, TrainTab
@@ -46,6 +49,17 @@ class FakeRealSense:
 
     def get_frames(self):
         return None, None
+
+
+class MemorySettings:
+    def __init__(self):
+        self.values = {}
+
+    def value(self, key, default=None, **_kwargs):
+        return self.values.get(key, default)
+
+    def setValue(self, key, value):
+        self.values[key] = value
 
 
 class EntryAndThemeTests(unittest.TestCase):
@@ -77,20 +91,29 @@ class CameraWorkspaceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_workspace_uses_horizontal_splitter_and_controls_both_timers(self):
-        workspace = CameraWorkspace(FakeCamera(), FakeRealSense())
+    def test_workspace_stacks_bottom_collection_bar_under_grid(self):
+        temp = tempfile.TemporaryDirectory(prefix="geyolo-workspace-")
+        self.addCleanup(temp.cleanup)
+        cam = FakeCamera()
+        d435 = FakeRealSense()
+        hub = CameraHub({"cam_a": cam, "cam_b": d435}, project_root=temp.name)
+        with patch("src.ui.camera_grid.QSettings",
+                   return_value=MemorySettings()):
+            workspace = CameraWorkspace(hub)
         try:
-            self.assertEqual(workspace.splitter.orientation(), Qt.Horizontal)
-            self.assertIs(workspace.camera_tab, workspace.splitter.widget(0))
-            self.assertIs(workspace.collect_tab, workspace.splitter.widget(1))
+            self.assertFalse(hasattr(workspace, "splitter"))
+            self.assertIs(workspace.camera_tab.parent(), workspace)
+            self.assertIs(workspace.collect_tab.parent(), workspace)
+            self.assertEqual(workspace.collect_tab.camera_id, "cam_a")
+            self.assertLess(workspace.collect_tab.sizeHint().height(), 100)
+            self.assertFalse(hasattr(workspace.collect_tab, "preview"))
             workspace.set_active(True)
             self.assertTrue(workspace.camera_tab.timer.isActive())
-            self.assertTrue(workspace.collect_tab.timer.isActive())
             workspace.set_active(False)
             self.assertFalse(workspace.camera_tab.timer.isActive())
-            self.assertFalse(workspace.collect_tab.timer.isActive())
         finally:
             workspace.stop()
+            hub.shutdown()
             workspace.close()
 
 
@@ -124,6 +147,59 @@ class TrainModelTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--model") + 1], "yolo11x.pt")
         finally:
             tab.close()
+
+    def test_open_weights_folder_creates_and_opens_directory(self):
+        with tempfile.TemporaryDirectory(prefix="getyolo-weights-test-") as tmp:
+            with patch("src.ui.workflow_tabs._root", return_value=tmp), \
+                    patch("src.ui.workflow_tabs.QDesktopServices.openUrl") as open_url:
+                tab = TrainTab(FakeCamera())
+                try:
+                    tab.btn_open_weights.click()
+                    expected = Path(tmp) / "weights"
+                    self.assertTrue(expected.is_dir())
+                    open_url.assert_called_once()
+                    self.assertEqual(
+                        Path(open_url.call_args.args[0].toLocalFile()), expected)
+                finally:
+                    tab.close()
+
+    def test_image_validation_renders_selected_picture(self):
+        class FakeDetector:
+            def __init__(self, model_path):
+                self.model_path = model_path
+
+            def detect(self, image):
+                return [{
+                    "bbox": [1, 2, 10, 12],
+                    "center": (5.5, 7.0),
+                    "class_id": 0,
+                    "class_name": "alpha",
+                    "confidence": 0.9,
+                }]
+
+            def draw_detections(self, image, detections,
+                                font_scale=0.6, thickness=2):
+                return image.copy()
+
+        with tempfile.TemporaryDirectory(prefix="getyolo-image-demo-") as tmp:
+            image_path = Path(tmp) / "sample.png"
+            self.assertTrue(cv2.imwrite(
+                str(image_path),
+                np.full((32, 48, 3), 90, dtype=np.uint8)))
+            tab = TrainTab(FakeCamera())
+            try:
+                with patch("src.ui.workflow_tabs.QFileDialog.getOpenFileName",
+                           return_value=(str(image_path), "")), \
+                        patch("src.ui.workflow_tabs.YOLODetector", FakeDetector):
+                    tab._start_image_demo()
+                self.assertIn("sample.png", tab.image_status.text())
+                self.assertIn("1 个目标", tab.image_status.text())
+                log = tab.log.toPlainText()
+                self.assertIn("[图片验证] sample.png: 1 个目标", log)
+                self.assertIn("alpha×1", log)
+                self.assertFalse(tab.demo_view._source.isNull())
+            finally:
+                tab.close()
 
 
 class XAnyLaunchConfigTests(unittest.TestCase):

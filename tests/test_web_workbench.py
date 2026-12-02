@@ -412,7 +412,7 @@ class WebAssetContractTests(unittest.TestCase):
         self.assertEqual(set(), referenced - html_ids)
 
     def test_stage_camera_controls_are_present_and_wired(self):
-        for element_id in ("stage-camera-bar", "stage-camera-a", "stage-camera-b",
+        for element_id in ("stage-camera-bar", "stage-site-a", "stage-site-b",
                            "stage-cam-a-state", "stage-cam-b-state",
                            "stage-connect-btn", "stage-error"):
             self.assertIn(f'id="{element_id}"', self.html)
@@ -422,17 +422,27 @@ class WebAssetContractTests(unittest.TestCase):
         self.assertIn("renderStageCameraControls();", self.js)
 
     def test_compact_workbench_keeps_controls_without_redundant_polling(self):
-        for element_id in ("inspector-toggle", "inspector-close", "viewers",
-                           "capture-btn", "solve-btn", "write-btn",
-                           "advanced-binding-list", "dual-panel"):
+        for element_id in ("camera-count-options", "site-count-options", "site-list",
+                           "site-a-select", "site-b-select", "open-data-folder",
+                           "viewers", "capture-btn", "solve-btn", "write-btn",
+                           "dual-panel"):
             self.assertIn(f'id="{element_id}"', self.html)
-        for removed in ("apply-btn", "safety-list", "joint-rows", "pollJoints",
-                        "JOINTS_POLL_MS", "/api/joints"):
+        for removed in ("inspector", "inspector-toggle", "advanced-binding-list",
+                        "binding-list", "apply-btn", "safety-list", "joint-rows",
+                        "pollJoints", "JOINTS_POLL_MS", "/api/joints"):
+            self.assertNotIn(removed, self.html)
             self.assertNotIn(removed, self.js)
         for workflow in ("eye_in_hand", "eye_to_hand", "stereo", "dual_arm"):
             self.assertIn(f"{workflow}:", self.js)
         self.assertIn("document.activeElement !== node.ip", self.js)
         self.assertIn("input.dataset.dirty !== '1'", self.js)
+        self.assertIn("Site 表示相机安装位置", self.html)
+        self.assertIn("/api/sites", self.js)
+        self.assertIn("/api/intrinsics/auto", self.js)
+        self.assertIn("/api/open-folder", self.js)
+        self.assertIn("打开标定数据", self.html)
+        for count in ('data-count="1"', 'data-count="2"', 'data-count="4"'):
+            self.assertGreaterEqual(self.html.count(count), 2)
 
     def test_board_pitch_limit_matches_backend(self):
         pitch_inputs = re.findall(
@@ -449,11 +459,13 @@ class WebAssetContractTests(unittest.TestCase):
         self.assertIn("grid-auto-rows: max-content", compact_css)
         self.assertIn(".viewers.pair { grid-template-columns: minmax(0, 1fr);",
                       compact_css)
-        self.assertIn("transform: translateX(calc(100% + 18px))", compact_css)
-        self.assertIn(".layout.inspector-open .inspector { transform: translateX(0); }",
+        self.assertNotIn("inspector", compact_css)
+        self.assertIn("grid-template-columns: clamp(360px, 27vw, 520px) minmax(0, 1fr);",
                       compact_css)
+        self.assertIn(".sidebar {\n  display: flex;", self.css)
         mobile_css = self.css.split("@media (max-width: 760px)", 1)[1]
-        self.assertRegex(mobile_css, r"\.inspector\s*\{[^}]*transition:\s*none")
+        self.assertRegex(mobile_css, r"\.stage\s*\{[^}]*order:\s*1")
+        self.assertRegex(mobile_css, r"\.sidebar\s*\{[^}]*order:\s*2")
 
     def test_dual_arm_preview_and_write_remain_separate(self):
         compose_call = self.js.split("api('/api/compose'", 1)[1].split("}));", 1)[0]
@@ -567,6 +579,149 @@ class ConstructionAndOwnershipTests(WorkbenchTestCase):
         self.assertFalse(self.cam_a.connected)
 
 
+class SiteModelTests(WorkbenchTestCase):
+    def make_custom_core(self, entries, devices):
+        config = self.root / "config" / "cameras.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"cameras": entries}), encoding="utf-8")
+        hub = CameraHub(devices, project_root=self.root)
+        self.hubs.append(hub)
+        return WorkbenchCore(hub, project_root=self.root), hub
+
+    def test_sites_default_to_hikvision_and_counts_validate(self):
+        core, _hub = self.make_custom_core([
+            {"id": "cam_w", "driver": "webcam", "label": "电脑摄像头",
+             "resolution": [80, 64], "calib_profile": "default"},
+            {"id": "cam_h", "driver": "hikvision", "label": "海康相机",
+             "resolution": [80, 64], "calib_profile": "default"},
+        ], {"cam_w": Fake2D("cam_w"), "cam_h": Fake2D("cam_h")})
+        state = core.state()
+        self.assertEqual(state["camera_count"], 2)
+        self.assertEqual(state["site_count"], 2)
+        self.assertEqual(state["visible_cameras"], ["cam_h", "cam_w"])
+        self.assertEqual(state["sites"]["site_1"], "cam_h")
+        self.assertEqual(state["sites"]["site_2"], "cam_w")
+        self.assertEqual(state["applied"]["camera_a"], "cam_h")
+        for bad in (0, 3, 5):
+            with self.assertRaisesRegex(CalibrationError, "只能是"):
+                core.set_sites(camera_count=bad)
+            with self.assertRaisesRegex(CalibrationError, "只能是"):
+                core.set_sites(site_count=bad)
+        core.set_sites(camera_count=1)
+        state = core.state()
+        self.assertEqual(state["visible_cameras"], ["cam_h"])
+        self.assertEqual(state["sites"]["site_2"], "")
+        core.set_sites(camera_count=4, site_count=4)
+        state = core.state()
+        self.assertEqual(state["camera_count"], 4)
+        self.assertEqual(state["site_count"], 4)
+        self.assertEqual(state["visible_cameras"], ["cam_h", "cam_w"])
+        self.assertEqual(state["sites"]["site_3"], "")
+        self.assertEqual(state["sites"]["site_4"], "")
+
+    def test_workflow_selects_site_camera_and_side_is_independent(self):
+        core, _hub = self.make_core()
+        core.set_sites(sites={"site_1": "cam_b", "site_2": "cam_a"})
+        core.select(EYE_TO_HAND, "cam_b", side="right")
+        state = core.state()
+        self.assertEqual(state["applied"]["camera_a"], "cam_b")
+        self.assertEqual(state["applied"]["site_a"], "site_1")
+        self.assertEqual(state["applied"]["side"], "right")
+        core.select(EYE_IN_HAND, "cam_b", side="left")
+        state = core.state()
+        self.assertEqual(state["applied"]["side"], "left")
+        core.set_sites(sites={"site_1": "cam_a"})
+        state = core.state()
+        self.assertEqual(state["applied"]["camera_a"], "cam_a")
+        self.assertEqual(state["applied"]["side"], "left")
+
+    def test_stereo_requires_two_sites_and_http_sites_route(self):
+        core, _hub = self.make_core()
+        server = self.start_server(core)
+        status, _headers, body = self.request(
+            server, "/api/sites", method="POST",
+            body={"sites": {"site_1": "cam_a", "site_2": "cam_b"}})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body.decode("utf-8"))["sites"]["site_2"], "cam_b")
+        core.select(STEREO, "cam_a", "cam_b")
+        state = core.state()
+        self.assertEqual(state["applied"]["camera_a"], "cam_a")
+        self.assertEqual(state["applied"]["camera_b"], "cam_b")
+        self.assertEqual(state["applied"]["site_b"], "site_2")
+        with self.assertRaisesRegex(CalibrationError, "不同相机"):
+            core.select(STEREO, "cam_a", "cam_a")
+        with self.assertRaisesRegex(CalibrationError, "两个 Site"):
+            core.set_sites(site_count=1)
+        self.assertEqual(core.site_count, 2)
+        status, body = self.http_status(
+            server.base_url + "/api/sites", "POST",
+            json.dumps({"camera_count": 3}).encode("utf-8"),
+            {"X-GetYolo-Token": server.token, "Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertIn("只能是", json.loads(body.decode("utf-8"))["error"])
+
+
+class AutoIntrinsicsTests(WorkbenchTestCase):
+    def test_realsense_driver_and_manual_precedence(self):
+        core, hub = self.make_core()
+        self.cam_b.intrinsics = {
+            "fx": 910.0, "fy": 920.0, "cx": 41.0, "cy": 33.0,
+            "width": 80, "height": 64, "distortion": [],
+        }
+        self.assertTrue(hub.connect("cam_b", owner="web"))
+        result = core.auto_intrinsics("cam_b")
+        self.assertEqual(result["source"], "driver")
+        self.assertAlmostEqual(result["intrinsics"]["camera_matrix"][0][0], 910.0)
+        state = core.state()
+        self.assertEqual(state["channels"]["cam_b"]["intrinsics_source"], "driver")
+        core.set_intrinsics("cam_b", {
+            "fx": 800.0, "fy": 801.0, "cx": 40.0, "cy": 32.0,
+            "width": 80, "height": 64, "distortion": [],
+        })
+        again = core.auto_intrinsics("cam_b")
+        self.assertEqual(again["source"], "manual")
+        self.assertAlmostEqual(again["intrinsics"]["camera_matrix"][1][1], 801.0)
+        self.assertEqual(core.state()["channels"]["cam_b"]["intrinsics_source"], "manual")
+
+    def test_saved_profile_is_used(self):
+        core, _hub = self.make_core()
+        profile_dir = self.root / "calibration_data" / "handeye"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        (profile_dir / "test_a.json").write_text(json.dumps({
+            "intrinsics": {
+                "camera_matrix": [[700.0, 0.0, 40.0],
+                                  [0.0, 705.0, 32.0],
+                                  [0.0, 0.0, 1.0]],
+                "distortion": [0.01, -0.02, 0.0, 0.0, 0.0],
+                "width": 80, "height": 64,
+            }
+        }), encoding="utf-8")
+        result = core.auto_intrinsics("cam_a")
+        self.assertEqual(result["source"], "profile")
+        self.assertAlmostEqual(result["intrinsics"]["camera_matrix"][0][0], 700.0)
+        self.assertEqual(core.state()["channels"]["cam_a"]["intrinsics_source"], "profile")
+
+    def test_hikvision_without_profile_reports_explicit_error_and_http_400(self):
+        config = self.root / "config" / "cameras.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"cameras": [
+            {"id": "cam_h", "driver": "hikvision", "label": "海康相机",
+             "resolution": [80, 64], "calib_profile": "hik_missing"},
+        ]}), encoding="utf-8")
+        hub = CameraHub({"cam_h": Fake2D("cam_h")}, project_root=self.root)
+        self.hubs.append(hub)
+        core = WorkbenchCore(hub, project_root=self.root)
+        with self.assertRaisesRegex(CalibrationError, "海康"):
+            core.auto_intrinsics("cam_h")
+        server = self.start_server(core)
+        status, body = self.http_status(
+            server.base_url + "/api/intrinsics/auto", "POST",
+            json.dumps({"camera_id": "cam_h"}).encode("utf-8"),
+            {"X-GetYolo-Token": server.token, "Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertIn("海康", json.loads(body.decode("utf-8"))["error"])
+
+
 class ServerTests(WorkbenchTestCase):
     def test_static_token_security_absent_jog_and_post_error(self):
         core, hub = self.make_core()
@@ -631,6 +786,21 @@ class ServerTests(WorkbenchTestCase):
         server.stop()
         self.assertTrue(server._stopped.is_set())
         self.assertEqual(server.socket.fileno(), -1)
+
+    def test_open_data_folder_route(self):
+        core, _hub = self.make_core()
+        server = self.start_server(core)
+        with patch("src.calibration.web_workbench.core.open_in_file_manager") as opener:
+            status, _headers, raw = self.request(
+                server, "/api/open-folder", method="POST", body={})
+        self.assertEqual(status, 200)
+        payload = json.loads(raw.decode("utf-8"))
+        expected = self.root / "calibration_data"
+        self.assertEqual(Path(payload["path"]), expected)
+        self.assertEqual(Path(payload["results_path"]),
+                         self.root / "config" / "calibration_results")
+        self.assertTrue(expected.is_dir())
+        opener.assert_called_once_with(expected)
 
     def test_http_offline_import_and_state_routes(self):
         core, hub = self.make_core()
@@ -701,32 +871,27 @@ class ServerTests(WorkbenchTestCase):
 
 
 class SessionImportTests(WorkbenchTestCase):
-    def test_session_select_bind_and_duplicate_binding_is_atomic(self):
+    def test_session_select_sites_and_duplicate_binding_is_atomic(self):
         core, _ = self.make_core()
-        core.bind({"left_wrist": "cam_a", "right_wrist": "cam_b"})
+        self.assertEqual(core.state()["sites"]["site_1"], "cam_a")
+        self.assertEqual(core.state()["sites"]["site_2"], "cam_b")
         core.select(EYE_IN_HAND, "cam_a", side="left")
         created = core.new_session()
         session_path = Path(created["session"]["dir"])
         self.assertTrue((session_path / "images").is_dir())
         self.assertTrue((session_path / "results").is_dir())
-        before = dict(core.bindings)
-        swapped = core.bind({"left_wrist": "cam_b", "right_wrist": "cam_a"})
-        self.assertEqual(swapped["bindings"], {
-            "left_wrist": "cam_b", "right_wrist": "cam_a",
-            "external": "", "external_2": "",
-        })
-        before = dict(core.bindings)
+        before = dict(core.sites)
+        swapped = core.set_sites(sites={"site_1": "cam_b", "site_2": "cam_a"})
+        self.assertEqual(swapped["sites"]["site_1"], "cam_b")
+        self.assertEqual(swapped["sites"]["site_2"], "cam_a")
+        before = dict(core.sites)
         with self.assertRaisesRegex(CalibrationError, "未知相机"):
-            core.bind({"left_wrist": "cam_b", "right_wrist": "missing"})
-        self.assertEqual(core.bindings, before)
-        with self.assertRaisesRegex(CalibrationError, "同一台相机"):
-            with patch.dict(core.bindings,
-                            {"left_wrist": "cam_a", "right_wrist": "cam_b",
-                             "external": "cam_b", "external_2": ""},
-                            clear=True):
-                core.bind({"external_2": "cam_b"})
-        self.assertEqual(core.bindings, before)
-        core.bind({"left_wrist": "cam_a", "right_wrist": "cam_b"})
+            core.set_sites(sites={"site_1": "missing"})
+        self.assertEqual(core.sites, before)
+        with self.assertRaisesRegex(CalibrationError, "显示范围"):
+            core.set_sites(camera_count=1, sites={"site_2": "cam_b"})
+        self.assertEqual(core.sites, before)
+        core.set_sites(sites={"site_1": "cam_a", "site_2": "cam_b"})
         opened = core.open_session(str(session_path))
         self.assertEqual(opened["session"]["name"], session_path.name)
         self.assertEqual(core.state()["session"]["records"], 0)
