@@ -61,6 +61,14 @@ if __name__ == "__main__":
     from multiprocessing import freeze_support
 
     freeze_support()
+
+    # PyQt5(QtWebEngine) 自带的旧 MSVC 运行库会与 torch 的 c10.dll 冲突，
+    # 先导入 torch，让正确的运行库先加载；失败时不影响纯界面功能。
+    try:
+        import torch  # noqa: F401
+    except Exception:
+        pass
+
     argv, start_ai_labeling = _split_ui_args(sys.argv[1:])
 
     if getattr(sys, "frozen", False):
