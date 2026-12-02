@@ -22,7 +22,6 @@
     <div class="top-status">
       <span class="chip" id="chip-left"><i></i><span>左臂未连接</span></span>
       <span class="chip" id="chip-right"><i></i><span>右臂未连接</span></span>
-      <button class="ghost inspector-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false">结果与质量</button>
       <span class="chip safety" title="机械臂仅反馈位姿；求解不写文件，写入需确认。">只读</span>
     </div>
   </header>
@@ -48,28 +47,83 @@
       </section>
 
       <section class="panel">
+        <div class="panel-head"><h2>样本与质量</h2><span class="badge" id="solution-badge">未求解</span></div>
+        <dl class="stat-grid">
+          <div><dt>有效样本</dt><dd id="stat-samples">0</dd></div>
+          <div><dt>下限 / 目标</dt><dd id="stat-target">— / —</dd></div>
+          <div><dt>图像尺寸</dt><dd id="stat-size">—</dd></div>
+          <div><dt>帧率 / 帧龄</dt><dd id="stat-fps">—</dd></div>
+        </dl>
+        <div class="quality-block"><h3>质量与警告</h3><div id="quality-list" class="quality-list"></div></div>
+        <div class="token-block"><span>确认 token</span><code id="token-status">未签发</code></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>标定结果</h2></div>
+        <div id="result-list" class="result-list"></div>
+      </section>
+
+      <section class="panel">
         <div class="panel-head"><h2>标定流程</h2></div>
         <div id="workflow-list" class="workflow-list"></div>
+        <div class="field" id="field-site-a">
+          <label for="site-a-select">采集 Site</label>
+          <select id="site-a-select"></select>
+        </div>
+        <div class="field" id="field-site-b" hidden>
+          <label for="site-b-select">第二 Site</label>
+          <select id="site-b-select"></select>
+        </div>
         <div class="field" id="field-side" hidden>
           <label for="side-select">目标臂</label>
           <select id="side-select"><option value="left">左臂基座</option><option value="right">右臂基座</option></select>
         </div>
+        <p class="selection-note" id="selection-note"></p>
       </section>
 
       <section class="panel">
-        <div class="panel-head"><h2>相机与配置</h2><span class="hint" id="camera-count">0 台</span></div>
-        <div class="field"><label for="camera-a-select">相机 A</label><select id="camera-a-select"></select></div>
-        <div class="field" id="field-camera-b" hidden><label for="camera-b-select">相机 B</label><select id="camera-b-select"></select></div>
-        <div class="binding-list" id="binding-list"></div>
-        <details class="advanced-bindings">
-          <summary>高级绑定</summary>
-          <div class="binding-list" id="advanced-binding-list"></div>
-        </details>
-        <p class="selection-note" id="selection-note"></p>
+        <div class="panel-head"><h2>相机与 Site</h2><span class="hint" id="camera-count">0 台</span></div>
+        <div class="count-row">
+          <span class="count-label">显示相机</span>
+          <div class="segmented" id="camera-count-options" role="group" aria-label="显示相机数量">
+            <button type="button" data-count="1">1</button>
+            <button type="button" data-count="2">2</button>
+            <button type="button" data-count="4">4</button>
+          </div>
+        </div>
+        <div class="count-row">
+          <span class="count-label">Site 数量</span>
+          <div class="segmented" id="site-count-options" role="group" aria-label="Site 数量">
+            <button type="button" data-count="1">1</button>
+            <button type="button" data-count="2">2</button>
+            <button type="button" data-count="4">4</button>
+          </div>
+        </div>
+        <p class="footnote">Site 表示相机安装位置；流程按 Site 选用相机，目标臂独立选择。</p>
+        <div id="site-list" class="site-list"></div>
         <div class="field compact-field"><label for="board-pitch">板点距（mm）</label><input id="board-pitch" type="number" min="0.5" max="500" step="0.01" value="8"></div>
         <p class="footnote" id="pose-source-note">位姿源：自动</p>
         <div id="camera-list" class="camera-list"></div>
       </section>
+
+      <section class="panel" id="dual-panel" hidden>
+        <div class="panel-head"><h2>双臂组合</h2></div>
+        <div id="dual-list" class="dual-list"></div>
+      </section>
+
+      <details class="panel diagnostics">
+        <summary>诊断与工具</summary>
+        <div class="diagnostics-body">
+          <div class="actions compact">
+            <button class="mini-btn" id="auto-preview" type="button">历史姿态</button>
+            <button class="mini-btn" id="auto-sim-start" type="button">数学模拟</button>
+            <button class="mini-btn" id="auto-sim-cancel" type="button">取消</button>
+          </div>
+          <pre id="auto-sim-status" class="code-block">尚未运行</pre>
+          <pre id="auto-preview-result" class="code-block">仅展示历史样本，不可执行。</pre>
+          <p class="footnote">模拟仅生成数学位姿，不代表视觉、碰撞或真机精度。</p>
+        </div>
+      </details>
     </aside>
 
     <section class="stage">
@@ -80,13 +134,13 @@
         </div>
         <div class="stage-camera-bar" id="stage-camera-bar">
           <div class="stage-camera-field">
-            <span>相机 A</span>
-            <select id="stage-camera-a" aria-label="顶部相机A"></select>
+            <span>Site A</span>
+            <select id="stage-site-a" aria-label="顶部 Site A"></select>
             <span class="stage-cam-state" id="stage-cam-a-state">未连接</span>
           </div>
           <div class="stage-camera-field" id="stage-camera-b-field" hidden>
-            <span>相机 B</span>
-            <select id="stage-camera-b" aria-label="顶部相机B"></select>
+            <span>Site B</span>
+            <select id="stage-site-b" aria-label="顶部 Site B"></select>
             <span class="stage-cam-state" id="stage-cam-b-state">未连接</span>
           </div>
           <button class="ghost" id="stage-connect-btn" type="button">连接相机</button>
@@ -122,46 +176,6 @@
         </div>
       </details>
     </section>
-
-    <aside class="inspector" id="inspector" aria-label="结果与质量">
-      <div class="inspector-drawer-head"><b>结果与质量</b><button class="mini-btn" id="inspector-close" type="button">关闭</button></div>
-      <section class="panel">
-        <div class="panel-head"><h2>样本与质量</h2><span class="badge" id="solution-badge">未求解</span></div>
-        <dl class="stat-grid">
-          <div><dt>有效样本</dt><dd id="stat-samples">0</dd></div>
-          <div><dt>下限 / 目标</dt><dd id="stat-target">— / —</dd></div>
-          <div><dt>图像尺寸</dt><dd id="stat-size">—</dd></div>
-          <div><dt>帧率 / 帧龄</dt><dd id="stat-fps">—</dd></div>
-        </dl>
-        <div class="quality-block"><h3>质量与警告</h3><div id="quality-list" class="quality-list"></div></div>
-        <div class="token-block"><span>确认 token</span><code id="token-status">未签发</code></div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-head"><h2>标定结果</h2></div>
-        <div id="result-list" class="result-list"></div>
-      </section>
-
-      <section class="panel" id="dual-panel" hidden>
-        <div class="panel-head"><h2>双臂组合</h2></div>
-        <div id="dual-list" class="dual-list"></div>
-      </section>
-
-      <details class="panel diagnostics">
-        <summary>诊断与工具</summary>
-        <div class="diagnostics-body">
-          <div class="actions compact">
-            <button class="mini-btn" id="auto-preview" type="button">历史姿态</button>
-            <button class="mini-btn" id="auto-sim-start" type="button">数学模拟</button>
-            <button class="mini-btn" id="auto-sim-cancel" type="button">取消</button>
-          </div>
-          <pre id="auto-sim-status" class="code-block">尚未运行</pre>
-          <pre id="auto-preview-result" class="code-block">仅展示历史样本，不可执行。</pre>
-          <p class="footnote">模拟仅生成数学位姿，不代表视觉、碰撞或真机精度。</p>
-        </div>
-      </details>
-
-    </aside>
   </main>
 
   <div class="toast-wrap" id="toast-wrap" aria-live="polite"></div>

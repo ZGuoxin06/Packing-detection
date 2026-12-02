@@ -6,8 +6,8 @@ STEREO = 'stereo'
 DUAL_ARM = 'dual_arm'
 
 MODE_LABELS = {
-    EYE_IN_HAND: '眼在手上（腕部相机）',
-    EYE_TO_HAND: '眼在手外（外部固定相机）',
+    EYE_IN_HAND: '眼在手上（Site 相机）',
+    EYE_TO_HAND: '眼在手外（Site 固定相机）',
 }
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
 
@@ -16,20 +16,20 @@ WORKFLOWS = {
     EYE_IN_HAND: {
         'label': '眼在手上',
         'kind': 'capture',
-        'subtitle': '腕部相机 → TCP',
-        'description': '相机随机械臂末端运动，标定相机到 TCP 的固定外参。',
+        'subtitle': 'Site 相机 → TCP',
+        'description': '所选 Site 的相机随机械臂末端运动，标定相机到 TCP 的固定外参。',
     },
     EYE_TO_HAND: {
         'label': '眼在手外',
         'kind': 'capture',
-        'subtitle': '外部相机 → 臂基座',
-        'description': '相机固定在臂基座外，标定相机到所选机械臂基座的固定外参。',
+        'subtitle': 'Site 相机 → 臂基座',
+        'description': '所选 Site 的相机固定在基座外，标定相机到所选机械臂基座的固定外参。',
     },
     STEREO: {
         'label': '双目标定',
         'kind': 'capture',
-        'subtitle': '相机 A ↔ 相机 B',
-        'description': '两个相机同时看同一块标定板，求相机之间的相对外参。',
+        'subtitle': 'Site A ↔ Site B',
+        'description': '两个 Site 的相机同时看同一块标定板，求相机之间的相对外参。',
     },
     DUAL_ARM: {
         'label': '双臂标定',

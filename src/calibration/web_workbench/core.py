@@ -76,6 +76,13 @@ from src.calibration.web_workbench.models import (
 )
 
 
+SITE_KEYS = ("site_1", "site_2", "site_3", "site_4")
+SITE_LABELS = {
+    "site_1": "Site1",
+    "site_2": "Site2",
+    "site_3": "Site3",
+    "site_4": "Site4",
+}
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
@@ -167,36 +174,41 @@ class WorkbenchCore:
         self._robot_errors: dict[str, str] = {}
         self._auto_task = OfflineCalibrationTask()
 
-        cameras = self.camera_hub.list_cameras()
+        cameras = self._ordered_cameras()
         ids = [item["id"] for item in cameras]
         self.workflow = EYE_IN_HAND
         self.side = "left"
-        self.camera_a = ids[0] if ids else ""
-        self.camera_b = ids[1] if len(ids) > 1 else ""
-        self.bindings = {
-            "left_wrist": ids[0] if ids else "",
-            "right_wrist": ids[1] if len(ids) > 1 else "",
-            "external": "",
-            "external_2": "",
-        }
+        self.camera_count = 2 if len(ids) > 1 else 1
+        self.site_count = 2 if len(ids) > 1 else 1
+        self.sites = {site: "" for site in SITE_KEYS}
+        for site, camera_id in zip(SITE_KEYS, ids[:self.site_count]):
+            self.sites[site] = camera_id
+        self.site_a = SITE_KEYS[0]
+        self.site_b = SITE_KEYS[1]
+        self.camera_a = ""
+        self.camera_b = ""
         self.board_pitch_mm = BOARD_PITCH_MM
         self.pose_source = "offline_or_readonly_controller"
-        self._apply_default_binding()
+        self._apply_default_selection()
 
     # ------------------------------------------------------------------ state
-    def _apply_default_binding(self) -> None:
-        if self.workflow == EYE_IN_HAND:
-            self.camera_a = self.bindings.get("left_wrist") or self.camera_a
-            self.camera_b = ""
-        elif self.workflow == EYE_TO_HAND:
-            self.camera_a = self.bindings.get("external") or self.camera_a
-            self.camera_b = ""
-        elif self.workflow == STEREO:
-            self.camera_a = self.bindings.get("left_wrist") or self.camera_a
-            self.camera_b = self.bindings.get("right_wrist") or self.camera_b
-        else:
+    def _ordered_cameras(self) -> list[dict]:
+        cameras = self.camera_hub.list_cameras()
+        return sorted(
+            cameras,
+            key=lambda item: 0 if item.get("driver") == "hikvision" else 1,
+        )
+
+    def _site_for_camera(self, camera_id: str) -> str:
+        return next((site for site in SITE_KEYS if self.sites.get(site) == camera_id), "")
+
+    def _apply_default_selection(self) -> None:
+        if self.workflow == DUAL_ARM:
             self.camera_a = ""
             self.camera_b = ""
+            return
+        self.camera_a = self.sites.get(self.site_a) or ""
+        self.camera_b = (self.sites.get(self.site_b) or "") if self.workflow == STEREO else ""
 
     def _mark_stale(self) -> None:
         if self._last_solution is not None:
@@ -212,15 +224,13 @@ class WorkbenchCore:
             return [cid for cid in (self.camera_a, self.camera_b) if cid]
         return [self.camera_a] if self.camera_a else []
 
-    def _camera_arm_sides(self, camera_ids: list[str]) -> dict[str, str]:
-        roles = {"left_wrist": "left", "right_wrist": "right"}
-        result = {}
-        for cid in camera_ids:
-            for role, side in roles.items():
-                if self.bindings.get(role) == cid:
-                    result[cid] = side
-                    break
-        return result
+    def _camera_sites(self, camera_ids: list[str]) -> dict[str, str]:
+        ids = set(camera_ids)
+        return {
+            camera_id: site
+            for site, camera_id in self.sites.items()
+            if camera_id and camera_id in ids
+        }
 
     def _dataset_hash(self) -> str:
         if self._session is None or not self._session.records_path.is_file():
@@ -343,12 +353,25 @@ class WorkbenchCore:
     def state(self) -> dict:
         with self._lock:
             cameras = self.camera_hub.list_cameras()
+            ordered = sorted(
+                cameras,
+                key=lambda item: 0 if item.get("driver") == "hikvision" else 1,
+            )
             channels = {}
             for item in cameras:
                 cid = item["id"]
                 channel = self.camera_hub.channel_state(cid)
                 intrinsics = self._get_intrinsics(cid)
                 channel["intrinsics_ready"] = intrinsics is not None
+                channel["intrinsics_source"] = (
+                    str(intrinsics.get("source") or "unknown") if intrinsics is not None else "missing")
+                channel["intrinsics_message"] = ""
+                if intrinsics is None:
+                    try:
+                        channel["intrinsics_message"] = str(
+                            self.camera_hub.intrinsics_detail(cid).get("message") or "")
+                    except (ValueError, TypeError):
+                        channel["intrinsics_message"] = ""
                 channel["intrinsics"] = None if intrinsics is None else {
                     "fx": float(intrinsics["camera_matrix"][0][0]),
                     "fy": float(intrinsics["camera_matrix"][1][1]),
@@ -358,6 +381,7 @@ class WorkbenchCore:
                     "height": intrinsics.get("height") or channel["height"],
                     "distortion": intrinsics.get("distortion", []),
                     "manual": bool(intrinsics.get("manual")),
+                    "source": channel["intrinsics_source"],
                 }
                 channel["board_status"] = self._board_status.get(cid, "未采集")
                 channel["marker_offset"] = self._marker_offsets.get(cid, 0)
@@ -390,7 +414,12 @@ class WorkbenchCore:
                 "side": self.side,
                 "camera_a": self.camera_a,
                 "camera_b": self.camera_b,
-                "bindings": dict(self.bindings),
+                "camera_count": self.camera_count,
+                "camera_order": [item["id"] for item in ordered],
+                "visible_cameras": [item["id"] for item in ordered[:self.camera_count]],
+                "site_count": self.site_count,
+                "sites": {site: self.sites.get(site, "") for site in SITE_KEYS},
+                "site_labels": dict(SITE_LABELS),
                 "active_cameras": self._active_cameras(),
                 "channels": channels,
                 "arms": arms,
@@ -443,6 +472,12 @@ class WorkbenchCore:
                 raise CalibrationError("请选择相机A")
             if workflow == STEREO and (not camera_b or camera_a == camera_b):
                 raise CalibrationError("双目标定必须选择两台不同相机")
+            site_a = self._site_for_camera(camera_a)
+            if site_a:
+                self.site_a = site_a
+            site_b = self._site_for_camera(camera_b)
+            if site_b:
+                self.site_b = site_b
             changed = (workflow, camera_a, camera_b, side) != (
                 self.workflow, self.camera_a, self.camera_b, self.side)
             self.workflow = workflow
@@ -492,44 +527,87 @@ class WorkbenchCore:
             "workflow": self.workflow,
             "camera_a": self.camera_a,
             "camera_b": self.camera_b,
+            "site_a": self.site_a,
+            "site_b": self.site_b,
             "side": self.side,
             "cameras": self._active_cameras(),
             "session_dir": str(self._session.path) if self._session else "",
         }
 
-    def bind(self, bindings: dict) -> dict:
+    def set_sites(self, site_count: int | None = None, camera_count: int | None = None,
+                  sites: dict | None = None) -> dict:
         with self._action_lock:
-            roles = ("left_wrist", "right_wrist", "external", "external_2")
-            if not isinstance(bindings, dict) or set(bindings) - set(roles):
-                raise CalibrationError("相机角色绑定字段无效")
+            try:
+                site_count = int(self.site_count if site_count is None else site_count)
+                camera_count = int(self.camera_count if camera_count is None else camera_count)
+            except (TypeError, ValueError) as exc:
+                raise CalibrationError("相机与 Site 数量必须是数字") from exc
+            if camera_count not in (1, 2, 4):
+                raise CalibrationError("相机数量只能是 1、2 或 4")
+            if site_count not in (1, 2, 4):
+                raise CalibrationError("Site 数量只能是 1、2 或 4")
+            if sites is not None and (not isinstance(sites, dict) or set(sites) - set(SITE_KEYS)):
+                raise CalibrationError("Site 绑定字段无效")
             known = {item["id"] for item in self.camera_hub.list_cameras()}
-            current = dict(self.bindings)
-            updated = dict(current)
-            for role in roles:
-                if role not in bindings:
+            visible_ids = [item["id"] for item in self._ordered_cameras()[:camera_count]]
+            enabled = SITE_KEYS[:site_count]
+            updated = {site: self.sites.get(site, "") for site in SITE_KEYS}
+            for site in enabled:
+                if not sites or site not in sites:
                     continue
-                camera_id = str(bindings.get(role) or "")
-                if camera_id and camera_id not in known:
-                    raise CalibrationError(f"未知相机：{camera_id}")
-                if camera_id == current[role]:
+                camera_id = str(sites.get(site) or "")
+                if camera_id:
+                    if camera_id not in known:
+                        raise CalibrationError(f"未知相机：{camera_id}")
+                    if camera_id not in visible_ids:
+                        raise CalibrationError("只能绑定当前显示范围内的相机")
+                if camera_id == updated.get(site):
                     continue
                 if camera_id:
-                    holder = next((other for other in roles
-                                   if other != role and updated.get(other) == camera_id), None)
+                    holder = next((other for other in enabled
+                                   if other != site and updated.get(other) == camera_id), None)
                     if holder is not None:
-                        updated[role], updated[holder] = updated[holder], updated[role]
+                        updated[site], updated[holder] = updated[holder], updated[site]
                     else:
-                        updated[role] = camera_id
+                        updated[site] = camera_id
                 else:
-                    updated[role] = ""
-            used = [camera_id for camera_id in updated.values() if camera_id]
+                    updated[site] = ""
+            for site in SITE_KEYS:
+                if site not in enabled or updated.get(site) not in visible_ids:
+                    updated[site] = ""
+            used = [updated[site] for site in enabled if updated[site]]
             if len(used) != len(set(used)):
-                raise CalibrationError("同一台相机不能同时绑定多个角色")
-            self.bindings = updated
-            self._apply_default_binding()
+                raise CalibrationError("同一台相机不能同时绑定多个 Site")
+            new_site_a = self.site_a
+            if new_site_a not in enabled or not updated.get(new_site_a):
+                new_site_a = next((site for site in enabled if updated.get(site)), enabled[0])
+            new_site_b = self.site_b
+            if new_site_b not in enabled or not updated.get(new_site_b) or new_site_b == new_site_a:
+                new_site_b = next((site for site in enabled
+                                   if site != new_site_a and updated.get(site)), "")
+            camera_a = updated.get(new_site_a) or ""
+            camera_b = updated.get(new_site_b) or ""
+            if self.workflow == STEREO:
+                if not camera_a or not camera_b or camera_a == camera_b:
+                    raise CalibrationError("双目标定需要两个 Site 各绑定一台不同相机；请先切换流程")
+            elif self.workflow != DUAL_ARM and not camera_a:
+                raise CalibrationError("请先为采集 Site 绑定相机")
+            self.camera_count = camera_count
+            self.site_count = site_count
+            self.sites = updated
+            self.site_a = new_site_a
+            self.site_b = new_site_b
+            self._apply_default_selection()
             self._mark_stale()
-            self.log("相机角色绑定已更新（仅本次运行有效）")
-            return {"ok": True, "message": "绑定已更新", "bindings": dict(self.bindings)}
+            self.log(f"相机显示 {camera_count} 台，Site {site_count} 个")
+            return {
+                "ok": True,
+                "message": "相机与 Site 配置已更新",
+                "camera_count": camera_count,
+                "site_count": site_count,
+                "sites": dict(self.sites),
+                "applied": self._applied(),
+            }
 
     def set_board_pitch(self, pitch_mm: float) -> dict:
         try:
@@ -597,6 +675,12 @@ class WorkbenchCore:
             self.workflow = workflow
             self.camera_a = cameras[0]
             self.camera_b = cameras[1] if len(cameras) > 1 else ""
+            site_a = self._site_for_camera(self.camera_a)
+            if site_a:
+                self.site_a = site_a
+            site_b = self._site_for_camera(self.camera_b)
+            if site_b:
+                self.site_b = site_b
             self.side = self._session.side
             self.board_pitch_mm = self._session.board_pitch_mm
             self._last_solution = None
@@ -627,12 +711,15 @@ class WorkbenchCore:
         if camera_id in self._intrinsics:
             return copy.deepcopy(self._intrinsics[camera_id])
         try:
-            raw = self.camera_hub.intrinsics(camera_id)
+            detail = self.camera_hub.intrinsics_detail(camera_id)
+            raw = detail.get("values")
             if raw is None:
                 return None
             channel = self.camera_hub.channel_state(camera_id)
             shape = (channel["height"], channel["width"]) if channel["width"] and channel["height"] else None
-            return self._normalize_intrinsics(raw, shape, manual=False)
+            normalized = self._normalize_intrinsics(raw, shape, manual=False)
+            normalized["source"] = detail.get("source") or "profile"
+            return normalized
         except (CalibrationError, TypeError, ValueError):
             return None
 
@@ -648,10 +735,41 @@ class WorkbenchCore:
         except (TypeError, ValueError) as exc:
             raise CalibrationError(f"内参无效：{exc}") from exc
         with self._action_lock:
+            normalized["source"] = "manual"
             self._intrinsics[camera_id] = normalized
             self._mark_stale()
         return {"ok": True, "message": "内参已保存，后续新采集样本将使用该内参",
-                "intrinsics": normalized}
+                "source": "manual", "intrinsics": normalized}
+
+    def auto_intrinsics(self, camera_id: str) -> dict:
+        if camera_id not in {item["id"] for item in self.camera_hub.list_cameras()}:
+            raise CalibrationError("未知相机")
+        with self._action_lock:
+            existing = self._intrinsics.get(camera_id)
+            if existing is not None and existing.get("manual"):
+                return {"ok": True, "source": "manual",
+                        "message": "当前会话已手动保存内参，自动读取不会覆盖",
+                        "intrinsics": copy.deepcopy(existing)}
+            detail = self.camera_hub.intrinsics_detail(camera_id)
+            values = detail.get("values")
+            if values is None:
+                raise CalibrationError(str(detail.get("message") or "没有可用的内参数据"))
+            channel = self.camera_hub.channel_state(camera_id)
+            shape = (channel["height"], channel["width"]) if channel["width"] and channel["height"] else None
+            try:
+                normalized = self._normalize_intrinsics(values, shape, manual=False)
+            except (CalibrationError, TypeError, ValueError) as exc:
+                raise CalibrationError(f"读取到的内参不可用：{exc}") from exc
+            normalized["source"] = detail.get("source") or "profile"
+            self._intrinsics[camera_id] = normalized
+            self._mark_stale()
+            self.log(f"相机 {camera_id} 内参自动读取：{normalized['source']}")
+            return {
+                "ok": True,
+                "source": normalized["source"],
+                "message": detail.get("message") or "内参已自动读取",
+                "intrinsics": copy.deepcopy(normalized),
+            }
 
     def _require_session(self) -> Session:
         if self._session is None:
@@ -784,7 +902,7 @@ class WorkbenchCore:
                     "image_pose_skew_ms": image_pose_skews,
                     "timestamp_source": "sequential_hub_receive",
                     "tcp_poses": tcp_poses,
-                    "camera_arm_sides": self._camera_arm_sides(camera_ids),
+                    "camera_sites": self._camera_sites(camera_ids),
                     "timing_verified": False,
                     "tf_check": "not_available",
                     "enabled": True,
@@ -1073,7 +1191,7 @@ class WorkbenchCore:
                     "pose_clock_domain": "unknown", "image_pose_skew_ms": {},
                     "timestamp_source": "unknown",
                     "tcp_poses": {},
-                    "camera_arm_sides": self._camera_arm_sides([self.camera_a, self.camera_b]),
+                    "camera_sites": self._camera_sites([self.camera_a, self.camera_b]),
                     "timing_verified": False, "tf_check": "not_available",
                     "enabled": True,
                 }
@@ -1291,7 +1409,7 @@ class WorkbenchCore:
         xyz, quat = xyz_quat_from_matrix(matrix)
         pair_residuals = solved["pair_residuals"]
         reference_arm_poses = None
-        camera_arm_sides = None
+        camera_sites = None
         for record in kept:
             poses = record.get("tcp_poses") or {}
             if any(poses.values()):
@@ -1303,7 +1421,7 @@ class WorkbenchCore:
                             "translation_xyz_m": pose["xyz_m"],
                             "rotation_xyzw": pose["quat_xyzw"],
                         }
-                camera_arm_sides = record.get("camera_arm_sides") or None
+                camera_sites = record.get("camera_sites") or None
                 break
         result = {
             **solved,
@@ -1326,7 +1444,7 @@ class WorkbenchCore:
                 self.camera_a: float(max(errors[self.camera_a])),
                 self.camera_b: float(max(errors[self.camera_b])),
             },
-            "camera_arm_sides": camera_arm_sides,
+            "camera_sites": camera_sites,
             "translation_residual_median_mm": float(np.median([item["translation_mm"] for item in pair_residuals])),
             "translation_residual_p95_mm": float(np.percentile([item["translation_mm"] for item in pair_residuals], 95)),
             "translation_residual_max_mm": float(max(item["translation_mm"] for item in pair_residuals)),

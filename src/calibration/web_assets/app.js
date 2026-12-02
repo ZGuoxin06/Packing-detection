@@ -11,18 +11,16 @@
     };
   }
   const POLL_MS = 1400;
-  const BINDING_ROLES = ['left_wrist', 'right_wrist', 'external', 'external_2'];
-  const ROLE_LABELS = {
-    left_wrist: '左腕相机', right_wrist: '右腕相机',
-    external: '外部相机', external_2: '外部相机 2'
-  };
+  const SITE_KEYS = ['site_1', 'site_2', 'site_3', 'site_4'];
+  const SITE_LABELS = { site_1: 'Site1', site_2: 'Site2', site_3: 'Site3', site_4: 'Site4' };
+  const SOURCE_LABELS = { manual: '手动填写', driver: '驱动实时', profile: '标定档案', missing: '无数据' };
   const COMPOSE_LABELS = {
     external_pair: '手外双目组合', wrist_stereo: '腕部双目组合', external_bridge: '手外 ← 腕部桥接'
   };
   const FALLBACK_WORKFLOWS = {
-    eye_in_hand: { label: '眼在手上', subtitle: '腕部相机 → TCP', kind: 'capture', description: '腕部相机随机械臂运动，求 TCP 到相机的变换。' },
-    eye_to_hand: { label: '眼在手外', subtitle: '固定相机 → 臂基座', kind: 'capture', description: '外部相机固定，标定所选机械臂基座到相机的变换。' },
-    stereo: { label: '双目标定', subtitle: '相机 A ↔ 相机 B', kind: 'capture', description: '两台相机同时观察标定板，求相机间相对位姿。' },
+    eye_in_hand: { label: '眼在手上', subtitle: 'Site 相机 → TCP', kind: 'capture', description: '所选 Site 的相机随机械臂运动，求 TCP 到相机的变换。' },
+    eye_to_hand: { label: '眼在手外', subtitle: 'Site 相机 → 臂基座', kind: 'capture', description: '所选 Site 的相机固定，标定机械臂基座到相机的变换。' },
+    stereo: { label: '双目标定', subtitle: 'Site A ↔ Site B', kind: 'capture', description: '两个 Site 的相机同时观察标定板，求相机间相对位姿。' },
     dual_arm: { label: '双臂组合', subtitle: '组合已有标定结果', kind: 'compose', description: '组合手外、腕部双目或桥接结果；此流程不采集图像。' }
   };
   const WORKFLOW_ICONS = {
@@ -35,8 +33,8 @@
   const ui = {
     state: null,
     workflow: '',
-    cameraA: '',
-    cameraB: '',
+    siteA: '',
+    siteB: '',
     side: 'right',
     pendingKey: '',
     appliedKey: '',
@@ -51,8 +49,8 @@
     lastError: '',
     viewerKey: '',
     workflowSignature: '',
-    bindingSignature: '',
-    bindingNodes: {},
+    siteSignature: '',
+    siteNodes: {},
     cameraSignature: '',
     cameraNodes: {},
     armNodes: {},
@@ -147,20 +145,49 @@
   function cameras() { return (ui.state && ui.state.cameras) || {}; }
   function channels() { return (ui.state && ui.state.channels) || {}; }
   function workflows() { return Object.assign({}, FALLBACK_WORKFLOWS, (ui.state && ui.state.workflows) || {}); }
-  function bindings() {
-    const raw = (ui.state && ui.state.bindings) || {};
-    return Object.fromEntries(BINDING_ROLES.map((role) => [role, raw[role] || '']));
+  function cameraIds() { return Object.keys(cameras()); }
+  function visibleCameraIds() {
+    const data = ui.state || {};
+    const ids = Array.isArray(data.visible_cameras) ? data.visible_cameras : Object.keys(cameras());
+    return ids.filter((id) => cameras()[id]);
   }
-  async function setBinding(role, cameraId) {
-    const payload = Object.assign(bindings(), { [role]: cameraId });
-    const result = await runAction('相机绑定', () => api('/api/bind', { method: 'POST', body: payload }));
-    if (result) renderSelectionControls();
+  function cameraLetter(id) {
+    const index = visibleCameraIds().indexOf(id);
+    return index >= 0 ? 'ABCD'[index] : '';
   }
   function cameraLabel(id) {
+    if (!id) return '未绑定';
     const cfg = cameras()[id] || {};
-    return cfg.label ? `${cfg.label}（${id}）` : (id || '未绑定');
+    const name = cfg.label || cfg.driver || id;
+    const letter = cameraLetter(id);
+    return letter ? `相机${letter} · ${name}` : `${name}（${id}）`;
   }
-  function cameraIds() { return Object.keys(cameras()); }
+  function sites() {
+    const raw = (ui.state && ui.state.sites) || {};
+    return Object.fromEntries(SITE_KEYS.map((site) => [site, raw[site] || '']));
+  }
+  function enabledSites() {
+    const count = Number((ui.state && ui.state.site_count) || 1);
+    return SITE_KEYS.slice(0, Math.max(1, Math.min(4, count)));
+  }
+  function siteLabel(site) { return SITE_LABELS[site] || site; }
+  function boundSites() {
+    const map = sites();
+    return enabledSites().filter((site) => map[site]);
+  }
+  function siteForCamera(cameraId) {
+    const map = sites();
+    return SITE_KEYS.find((site) => map[site] === cameraId) || '';
+  }
+  function siteSelectionLabel(site) {
+    const cameraId = sites()[site] || '';
+    return cameraId ? `${siteLabel(site)} · ${cameraLabel(cameraId)}` : siteLabel(site);
+  }
+  async function setSites(payload) {
+    const result = await runAction('相机与 Site', () => api('/api/sites', { method: 'POST', body: payload }));
+    if (result) renderSelectionControls();
+    return result;
+  }
   function isCompose() { return ui.workflow === 'dual_arm'; }
   function activeCameras() { return Array.isArray(ui.state && ui.state.active_cameras) ? ui.state.active_cameras : []; }
   function sessionRecords() {
@@ -170,13 +197,12 @@
   function minimumSamples() { return Number((ui.state && ui.state.min_solve_samples) || 3); }
   function targetSamples() { return Number((ui.state && ui.state.target_samples) || 30); }
   function selection() {
+    const map = sites();
     return {
       workflow: ui.workflow,
-      camera_a: isCompose() ? '' : ui.cameraA,
-      camera_b: ui.workflow === 'stereo' ? ui.cameraB : '',
-      side: ui.workflow === 'eye_in_hand'
-        ? (ui.cameraA === bindings().left_wrist ? 'left' : ui.cameraA === bindings().right_wrist ? 'right' : ui.side)
-        : ui.side
+      camera_a: isCompose() ? '' : (map[ui.siteA] || ''),
+      camera_b: ui.workflow === 'stereo' ? (map[ui.siteB] || '') : '',
+      side: ui.side
     };
   }
   function captureCameraIds(payload = selection()) {
@@ -202,50 +228,57 @@
     node.textContent = message || '';
     node.classList.toggle('warn', kind === 'warn');
   }
+  function siteOptions(exclude = '') {
+    return boundSites()
+      .filter((site) => site !== exclude)
+      .map((site) => [site, siteSelectionLabel(site)]);
+  }
+
   function renderStageCameraControls() {
     const bar = $('stage-camera-bar');
     const compose = isCompose();
     bar.hidden = compose;
-    if (!compose) {
-      const ids = cameraIds();
-      const disabled = ui.busy > 0 || ui.selecting || ui.connecting || !ids.length;
-      $('stage-camera-a').disabled = disabled;
-      $('stage-camera-b').disabled = disabled;
-      setSelect($('stage-camera-a'), ids, ui.cameraA);
-      $('stage-camera-b-field').hidden = ui.workflow !== 'stereo';
-      if (ui.workflow === 'stereo') setSelect($('stage-camera-b'), ids, ui.cameraB);
+    if (compose) return;
+    const options = siteOptions();
+    const disabled = ui.busy > 0 || ui.selecting || ui.connecting || !options.length;
+    $('stage-site-a').disabled = disabled;
+    $('stage-site-b').disabled = disabled;
+    setOptions($('stage-site-a'), options, ui.siteA);
+    $('stage-camera-b-field').hidden = ui.workflow !== 'stereo';
+    if (ui.workflow === 'stereo') {
+      setOptions($('stage-site-b'), siteOptions(ui.siteA), ui.siteB);
+    }
 
-      const selected = captureCameraIds();
-      const states = selected.map(cameraConnectionState);
-      $('stage-cam-a-state').textContent = states[0] ? states[0].text : '未选择';
-      $('stage-cam-a-state').className = `stage-cam-state ${states[0] ? states[0].className : ''}`.trim();
-      if (ui.workflow === 'stereo') {
-        const stateB = states[1] || { text: '未选择', className: 'warn' };
-        $('stage-cam-b-state').textContent = stateB.text;
-        $('stage-cam-b-state').className = `stage-cam-state ${stateB.className}`.trim();
-      }
+    const selected = captureCameraIds();
+    const states = selected.map(cameraConnectionState);
+    $('stage-cam-a-state').textContent = states[0] ? states[0].text : '未选择';
+    $('stage-cam-a-state').className = `stage-cam-state ${states[0] ? states[0].className : ''}`.trim();
+    if (ui.workflow === 'stereo') {
+      const stateB = states[1] || { text: '未选择', className: 'warn' };
+      $('stage-cam-b-state').textContent = stateB.text;
+      $('stage-cam-b-state').className = `stage-cam-state ${stateB.className}`.trim();
+    }
 
-      const allConnected = selected.length > 0 && selected.every((id) => {
-        const channel = channels()[id] || {};
-        return Boolean(channel.connected || channel.has_image);
-      });
-      const button = $('stage-connect-btn');
-      button.disabled = disabled || !selected.length || (ui.workflow === 'stereo' && ids.length < 2);
-      button.textContent = ui.connecting ? '正在连接…' : allConnected ? '重新连接' : '连接相机';
+    const allConnected = selected.length > 0 && selected.every((id) => {
+      const channel = channels()[id] || {};
+      return Boolean(channel.connected || channel.has_image);
+    });
+    const button = $('stage-connect-btn');
+    button.disabled = disabled || !selected.length || (ui.workflow === 'stereo' && options.length < 2);
+    button.textContent = ui.connecting ? '正在连接…' : allConnected ? '重新连接' : '连接相机';
 
-      if (ui.workflow === 'stereo' && ids.length < 2) {
-        setStageError(`双目标定需要两台相机；当前只检测到 ${ids.length} 台。`, 'warn');
-      } else {
-        const errors = selected
-          .map((id) => {
-            const channel = channels()[id] || {};
-            const cfg = cameras()[id] || {};
-            const error = channel.last_error || cfg.last_error;
-            return error ? `${cameraLabel(id)}：${error}` : '';
-          })
-          .filter(Boolean);
-        setStageError(errors.join('；'));
-      }
+    if (ui.workflow === 'stereo' && options.length < 2) {
+      setStageError(`双目标定需要两个已绑定相机的 Site；当前可用 ${options.length} 个。`, 'warn');
+    } else {
+      const errors = selected
+        .map((id) => {
+          const channel = channels()[id] || {};
+          const cfg = cameras()[id] || {};
+          const error = channel.last_error || cfg.last_error;
+          return error ? `${cameraLabel(id)}：${error}` : '';
+        })
+        .filter(Boolean);
+      setStageError(errors.join('；'));
     }
   }
   function formatTime(value) {
@@ -265,27 +298,27 @@
 
   const selectSignatures = new WeakMap();
 
-  function setSelect(select, ids, value) {
+  function setOptions(select, options, value) {
     const previous = select.value;
-    const options = ids.map((id) => [id, cameraLabel(id)]);
     const signature = JSON.stringify(options);
     if (selectSignatures.get(select) !== signature) {
       selectSignatures.set(select, signature);
       select.replaceChildren();
-      options.forEach(([id, label]) => {
+      options.forEach(([optionValue, optionLabel]) => {
         const option = document.createElement('option');
-        option.value = id;
-        option.textContent = label;
+        option.value = optionValue;
+        option.textContent = optionLabel;
         select.append(option);
       });
-      if (!ids.length) {
+      if (!options.length) {
         const option = document.createElement('option');
         option.value = '';
-        option.textContent = '没有可用相机';
+        option.textContent = '暂无可选项';
         select.append(option);
       }
     }
-    select.value = ids.includes(value) ? value : (ids.includes(previous) ? previous : (ids[0] || ''));
+    const values = options.map(([optionValue]) => optionValue);
+    select.value = values.includes(value) ? value : (values.includes(previous) ? previous : (values[0] || ''));
     return select.value;
   }
 
@@ -322,65 +355,78 @@
     });
   }
 
-  function relevantBindingRoles() {
-    if (ui.workflow === 'eye_in_hand') return ['left_wrist', 'right_wrist'];
-    if (ui.workflow === 'eye_to_hand') return ['external', 'external_2'];
-    if (ui.workflow === 'stereo') return BINDING_ROLES;
-    return [];
+  function normalizeSiteSelection() {
+    const bound = boundSites();
+    if (!bound.includes(ui.siteA)) ui.siteA = bound[0] || '';
+    if (ui.workflow === 'stereo') {
+      if (!bound.includes(ui.siteB) || ui.siteB === ui.siteA) {
+        ui.siteB = bound.find((site) => site !== ui.siteA) || '';
+      }
+    } else {
+      ui.siteB = '';
+    }
   }
 
-  function createBindingCard(role) {
+  function createSiteCard(site) {
     const card = document.createElement('div');
-    card.className = 'binding';
+    card.className = 'site-card';
     const head = document.createElement('div');
-    head.className = 'binding-head';
+    head.className = 'site-head';
     const tag = document.createElement('span');
-    tag.className = 'binding-tag';
-    tag.textContent = ROLE_LABELS[role];
+    tag.className = 'site-tag';
+    tag.textContent = siteLabel(site);
+    const state = document.createElement('small');
+    state.className = 'site-state';
+    head.append(tag, state);
     const picker = document.createElement('select');
-    picker.setAttribute('aria-label', `${ROLE_LABELS[role]}绑定`);
-    picker.addEventListener('change', (event) => setBinding(role, event.target.value));
-    const details = document.createElement('small');
-    card.append(head, tag, picker, details);
-    return { card, picker, details };
+    picker.setAttribute('aria-label', `${siteLabel(site)} 绑定相机`);
+    picker.addEventListener('change', (event) => setSites({ sites: { [site]: event.target.value } }));
+    card.append(head, picker);
+    return { card, picker, state };
   }
 
-  function renderBindings() {
-    const relevant = relevantBindingRoles();
-    const signature = ui.workflow;
-    if (signature !== ui.bindingSignature) {
-      ui.bindingSignature = signature;
-      $('binding-list').replaceChildren();
-      $('advanced-binding-list').replaceChildren();
-      BINDING_ROLES.forEach((role) => {
-        if (!ui.bindingNodes[role]) ui.bindingNodes[role] = createBindingCard(role);
-        $(relevant.includes(role) ? 'binding-list' : 'advanced-binding-list').append(ui.bindingNodes[role].card);
+  function renderSiteBindings() {
+    const enabled = enabledSites();
+    const visible = visibleCameraIds();
+    const signature = JSON.stringify(enabled);
+    if (signature !== ui.siteSignature) {
+      ui.siteSignature = signature;
+      SITE_KEYS.forEach((site) => {
+        const node = ui.siteNodes[site];
+        if (node) node.card.remove();
+        delete ui.siteNodes[site];
+      });
+      $('site-list').replaceChildren();
+      enabled.forEach((site) => {
+        const node = createSiteCard(site);
+        ui.siteNodes[site] = node;
+        $('site-list').append(node.card);
       });
     }
-    const b = bindings();
-    BINDING_ROLES.forEach((role) => {
-      const node = ui.bindingNodes[role];
-      const cfg = cameras()[b[role]] || {};
-      node.picker.value = setSelect(node.picker, [...cameraIds(), ''], b[role]);
-      node.picker.disabled = ui.busy > 0;
-      node.details.textContent = b[role]
-        ? `${cfg.driver || '未知驱动'} · 内参 ${cfg.calib_profile || '未配置'}`
-        : '未绑定';
+    const map = sites();
+    enabled.forEach((site) => {
+      const node = ui.siteNodes[site];
+      if (!node) return;
+      const cameraId = map[site] || '';
+      setOptions(node.picker, [['', '未绑定']].concat(visible.map((id) => [id, cameraLabel(id)])), cameraId);
+      node.picker.disabled = ui.busy > 0 || ui.selecting || !visible.length;
+      const cfg = cameras()[cameraId] || {};
+      node.state.textContent = cameraId ? `${cfg.driver || '相机'} · ${cfg.connected ? '已连接' : '未连接'}` : '未绑定相机';
+      node.state.className = `site-state ${cameraId ? 'ok' : 'warn'}`;
     });
   }
 
   function renderSelectionControls() {
-    const ids = cameraIds();
+    normalizeSiteSelection();
     renderWorkflows();
-    renderBindings();
-    $('field-side').hidden = ui.workflow !== 'eye_to_hand';
-    $('field-camera-b').hidden = ui.workflow !== 'stereo';
-    ui.cameraA = setSelect($('camera-a-select'), ids, ui.cameraA);
-    ui.cameraB = setSelect($('camera-b-select'), ids, ui.cameraB);
-    if (ui.workflow === 'stereo' && ids.length > 1 && ui.cameraA === ui.cameraB) {
-      ui.cameraB = ids.find((id) => id !== ui.cameraA) || '';
-      $('camera-b-select').value = ui.cameraB;
-    }
+    renderSiteBindings();
+    const options = siteOptions();
+    ui.siteA = setOptions($('site-a-select'), options, ui.siteA);
+    ui.siteB = ui.workflow === 'stereo'
+      ? setOptions($('site-b-select'), siteOptions(ui.siteA), ui.siteB) : '';
+    $('field-site-a').hidden = isCompose();
+    $('field-site-b').hidden = ui.workflow !== 'stereo';
+    $('field-side').hidden = !['eye_in_hand', 'eye_to_hand'].includes(ui.workflow);
     if (ui.side !== 'left' && ui.side !== 'right') ui.side = 'right';
     $('side-select').value = ui.side;
     $('dual-panel').hidden = !isCompose();
@@ -388,18 +434,29 @@
     $('capture-panel').hidden = isCompose();
     const wf = workflows()[ui.workflow] || {};
     $('workflow-badge').textContent = wf.label || ui.workflow || '未应用';
-    $('camera-a-select').disabled = ui.busy > 0 || ui.selecting || isCompose() || !ids.length;
-    $('camera-b-select').disabled = $('camera-a-select').disabled;
+    const disabled = ui.busy > 0 || ui.selecting || isCompose() || !options.length;
+    $('site-a-select').disabled = disabled;
+    $('site-b-select').disabled = disabled;
     $('side-select').disabled = ui.busy > 0 || ui.selecting;
+    const cameraCount = Number((ui.state && ui.state.camera_count) || 1);
+    const siteCount = Number((ui.state && ui.state.site_count) || 1);
+    document.querySelectorAll('#camera-count-options button').forEach((button) => {
+      button.classList.toggle('active', Number(button.dataset.count) === cameraCount);
+      button.disabled = ui.busy > 0 || ui.selecting;
+    });
+    document.querySelectorAll('#site-count-options button').forEach((button) => {
+      button.classList.toggle('active', Number(button.dataset.count) === siteCount);
+      button.disabled = ui.busy > 0 || ui.selecting;
+    });
     updatePending();
     renderStageCameraControls();
   }
 
   function chooseWorkflow(key) {
     if (!workflows()[key]) return;
-    if (key === 'stereo' && cameraIds().length < 2) {
-      setStageError(`双目标定需要两台相机；当前只检测到 ${cameraIds().length} 台。`, 'warn');
-      toast('双目标定', '未检测到第二台相机，请检查相机B连接。', 'warn');
+    if (key === 'stereo' && boundSites().length < 2) {
+      setStageError(`双目标定需要两个已绑定相机的 Site；当前可用 ${boundSites().length} 个。`, 'warn');
+      toast('双目标定', '请先在“相机与 Site”中为两个 Site 绑定不同相机。', 'warn');
       return;
     }
     const changed = key !== ui.workflow;
@@ -408,17 +465,7 @@
       ui.composeArmed = null;
       ui.composeTarget = '';
     }
-    const b = bindings();
-    if (key === 'eye_in_hand') {
-      const wanted = ui.side === 'left' ? 'left_wrist' : 'right_wrist';
-      const role = b[wanted] ? wanted : (wanted === 'left_wrist' ? 'right_wrist' : 'left_wrist');
-      ui.cameraA = b[role] || '';
-    } else if (key === 'eye_to_hand') ui.cameraA = b.external || '';
-    else if (key === 'stereo') {
-      const bound = [...new Set(Object.values(b).filter(Boolean))];
-      if (!bound.includes(ui.cameraA)) ui.cameraA = bound[0] || '';
-      if (!bound.includes(ui.cameraB) || ui.cameraB === ui.cameraA) ui.cameraB = bound.find((id) => id !== ui.cameraA) || '';
-    }
+    normalizeSiteSelection();
     renderSelectionControls();
     if (changed) applySelection();
   }
@@ -434,11 +481,11 @@
       side: applied.side || ''
     });
     ui.dirty = Boolean(ui.workflow) && ui.pendingKey !== ui.appliedKey;
-    const b = bindings();
+    const siteA = ui.siteA ? siteSelectionLabel(ui.siteA) : '未选择 Site';
+    const siteB = ui.siteB ? siteSelectionLabel(ui.siteB) : '未选择第二 Site';
     const note = isCompose() ? '组合已有结果，不需要实时相机。'
-      : ui.workflow === 'stereo' ? `A：${cameraLabel(ui.cameraA)}；B：${cameraLabel(ui.cameraB)}`
-      : ui.workflow === 'eye_in_hand' ? `${cameraLabel(ui.cameraA)} → ${ui.cameraA === b.left_wrist ? '左' : ui.cameraA === b.right_wrist ? '右' : '所选'}臂 TCP`
-      : `${cameraLabel(ui.cameraA)} → ${ui.side === 'left' ? '左' : '右'}臂基座`;
+      : ui.workflow === 'stereo' ? `${siteA} ↔ ${siteB}`
+      : `${siteA} → ${ui.side === 'left' ? '左' : '右'}臂${ui.workflow === 'eye_in_hand' ? ' TCP' : '基座'}`;
     $('selection-note').textContent = ui.selecting ? '正在应用配置…' : ui.dirty ? `${note}（待应用）` : note;
   }
 
@@ -447,11 +494,11 @@
     const payload = selection();
     if (!payload.workflow) return Promise.resolve(null);
     if (!isCompose() && !payload.camera_a) {
-      toast('应用配置', '请先选择相机 A', 'warn');
+      toast('应用配置', '请先为采集 Site 绑定相机', 'warn');
       return Promise.resolve(null);
     }
     if (payload.workflow === 'stereo' && (!payload.camera_b || payload.camera_b === payload.camera_a)) {
-      toast('应用配置', '双目流程需要两个不同的相机', 'warn');
+      toast('应用配置', '双目流程需要两个已绑定相机的不同 Site', 'warn');
       return Promise.resolve(null);
     }
     const request = selectQueue.then(async () => {
@@ -540,7 +587,7 @@
     const meta = document.createElement('div');
     meta.className = 'camera-meta';
     const lines = {};
-    [['driver', '驱动 / 类型'], ['role', '角色'], ['intrinsics', '内参'], ['size', '分辨率'], ['error', '最近错误']].forEach(([key, label]) => {
+    [['driver', '驱动 / 类型'], ['site', 'Site'], ['intrinsics', '内参'], ['size', '分辨率'], ['error', '最近错误']].forEach(([key, label]) => {
       const line = document.createElement('span');
       line.dataset.meta = key;
       line.title = label;
@@ -601,7 +648,7 @@
 
     const save = document.createElement('button');
     save.type = 'button';
-    save.className = 'mini-btn block';
+    save.className = 'mini-btn';
     save.textContent = '保存内参';
     save.addEventListener('click', async () => {
       const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]));
@@ -619,14 +666,32 @@
         renderCameras();
       }
     });
-    editor.append(summary, grid, save);
+    const auto = document.createElement('button');
+    auto.type = 'button';
+    auto.className = 'mini-btn';
+    auto.textContent = '自动读取内参';
+    auto.addEventListener('click', async () => {
+      const result = await runAction('自动读取内参', () => api('/api/intrinsics/auto', {
+        method: 'POST', body: { camera_id: id }
+      }));
+      if (result) {
+        Object.values(inputs).forEach((input) => { delete input.dataset.dirty; });
+        renderCameras();
+      }
+    });
+    const hint = document.createElement('small');
+    hint.className = 'intrinsics-hint';
+    const editorActions = document.createElement('div');
+    editorActions.className = 'intrinsics-actions';
+    editorActions.append(auto, save);
+    editor.append(summary, grid, hint, editorActions);
     card.append(head, info, actions, editor);
-    return { card, dot, name, state, lines, connect, disconnect, inputs, save };
+    return { card, dot, name, state, lines, connect, disconnect, inputs, save, auto, hint };
   }
 
   function renderCameras() {
     const all = cameras();
-    const ids = Object.keys(all);
+    const ids = visibleCameraIds();
     const busy = ui.busy > 0 || ui.selecting;
     const signature = JSON.stringify(ids);
     if (signature !== ui.cameraSignature) {
@@ -642,7 +707,7 @@
         $('camera-list').append(ui.cameraNodes[id].card);
       });
     }
-    $('camera-count').textContent = `${ids.length} 台`;
+    $('camera-count').textContent = `${ids.length} / ${Object.keys(all).length} 台`;
     if (!ids.length && !$('camera-list').querySelector('.result-empty')) {
       $('camera-list').replaceChildren();
       const empty = document.createElement('p');
@@ -657,14 +722,16 @@
       const cfg = all[id];
       const channel = channels()[id] || {};
       const intrinsics = channel.intrinsics || null;
+      const source = channel.intrinsics_source || (intrinsics && intrinsics.source) || 'missing';
+      const site = siteForCamera(id);
       const node = ui.cameraNodes[id];
       node.dot.className = 'camera-dot ' + (cfg.connected ? 'ok' : 'bad');
       node.name.textContent = cameraLabel(id);
       node.state.textContent = cfg.connected ? '已连接' : '未连接';
       const values = {
         driver: `${cfg.driver || '—'} / ${cfg.kind || '—'}`,
-        role: cfg.role || '未声明',
-        intrinsics: intrinsics ? (intrinsics.manual ? '手动填写' : '相机 / 标定档案') : '未配置',
+        site: site ? siteLabel(site) : '未绑定',
+        intrinsics: intrinsics ? (SOURCE_LABELS[source] || source) : '未配置',
         size: cfg.width && cfg.height ? `${cfg.width}×${cfg.height}` : '—',
         error: cfg.last_error || ''
       };
@@ -677,6 +744,11 @@
       node.connect.disabled = cfg.connected || busy;
       node.disconnect.disabled = !cfg.connected || busy;
       node.save.disabled = busy;
+      node.auto.disabled = busy;
+      node.hint.textContent = intrinsics
+        ? `来源：${SOURCE_LABELS[source] || source}`
+        : (channel.intrinsics_message || '尚无内参；可自动读取、导入或手填。');
+      node.hint.classList.toggle('warn', !intrinsics);
       const fieldValues = {
         fx: intrinsics ? intrinsics.fx : '', fy: intrinsics ? intrinsics.fy : '',
         cx: intrinsics ? intrinsics.cx : '', cy: intrinsics ? intrinsics.cy : '',
@@ -770,7 +842,8 @@
       const source = document.createElement('span');
       source.className = 'camera-source mono';
       const intrinsics = channel.intrinsics || null;
-      const intrinsicsLabel = intrinsics ? (intrinsics.manual ? '手动填写' : '相机 / 标定档案') : '未配置';
+      const intrinsicsLabel = intrinsics
+        ? (SOURCE_LABELS[channel.intrinsics_source || intrinsics.source] || '已配置') : '未配置';
       source.textContent = `${cfg.driver || '相机'} · ${cfg.width || channel.width || '?'}×${cfg.height || channel.height || '?'} · 内参 ${intrinsicsLabel}`;
       const retry = document.createElement('button');
       retry.type = 'button';
@@ -1168,9 +1241,18 @@
     }
     if (!ui.dirty || previousWorkflow !== workflow) {
       ui.workflow = workflow;
-      ui.cameraA = (data.applied && data.applied.camera_a) || activeCameras()[0] || '';
-      ui.cameraB = (data.applied && data.applied.camera_b) || activeCameras()[1] || '';
-      ui.side = (data.applied && data.applied.side) || (ui.side === 'left' ? 'left' : 'right');
+      const applied = data.applied || {};
+      const appliedA = applied.camera_a || activeCameras()[0] || '';
+      const appliedB = applied.camera_b || activeCameras()[1] || '';
+      const appliedSiteA = applied.site_a || siteForCamera(appliedA);
+      const appliedSiteB = applied.site_b || siteForCamera(appliedB);
+      ui.siteA = enabledSites().includes(appliedSiteA) && sites()[appliedSiteA] === appliedA
+        ? appliedSiteA : (siteForCamera(appliedA) || boundSites()[0] || '');
+      ui.siteB = workflow === 'stereo'
+        ? (enabledSites().includes(appliedSiteB) && sites()[appliedSiteB] === appliedB
+          ? appliedSiteB : (siteForCamera(appliedB) || ''))
+        : '';
+      ui.side = applied.side || (ui.side === 'left' ? 'left' : 'right');
     }
     renderSession();
     renderSelectionControls();
@@ -1346,8 +1428,12 @@
         $(field).append(option);
       });
     });
-    $('import-camera-a').value = ui.cameraA || ids[0] || '';
-    $('import-camera-b').value = ui.cameraB !== ui.cameraA ? ui.cameraB : (ids.find((id) => id !== ui.cameraA) || '');
+    const selected = selection();
+    const first = selected.camera_a || ids[0] || '';
+    $('import-camera-a').value = ids.includes(first) ? first : (ids[0] || '');
+    const second = selected.camera_b && selected.camera_b !== first
+      ? selected.camera_b : (ids.find((id) => id !== first) || '');
+    $('import-camera-b').value = second;
     $('import-field-b').hidden = workflow !== 'stereo';
     $('import-field-side').hidden = !['eye_in_hand', 'eye_to_hand'].includes(workflow);
     $('import-camera-b').required = workflow === 'stereo';
@@ -1403,28 +1489,19 @@
     if (result) $('import-modal').hidden = true;
   }
 
-  function setInspectorOpen(open) {
-    const drawerMedia = window.matchMedia('(max-width: 1120px) and (min-width: 761px)');
-    const visible = Boolean(open && drawerMedia.matches);
-    document.querySelector('.layout').classList.toggle('inspector-open', visible);
-    $('inspector-toggle').setAttribute('aria-expanded', String(visible));
-  }
-
   function wireEvents() {
-    $('camera-a-select').addEventListener('change', (event) => { ui.cameraA = event.target.value; renderSelectionControls(); applySelection(); });
-    $('camera-b-select').addEventListener('change', (event) => { ui.cameraB = event.target.value; renderSelectionControls(); applySelection(); });
-    $('stage-camera-a').addEventListener('change', (event) => { ui.cameraA = event.target.value; renderSelectionControls(); applySelection(); });
-    $('stage-camera-b').addEventListener('change', (event) => { ui.cameraB = event.target.value; renderSelectionControls(); applySelection(); });
+    $('site-a-select').addEventListener('change', (event) => { ui.siteA = event.target.value; renderSelectionControls(); applySelection(); });
+    $('site-b-select').addEventListener('change', (event) => { ui.siteB = event.target.value; renderSelectionControls(); applySelection(); });
+    $('stage-site-a').addEventListener('change', (event) => { ui.siteA = event.target.value; renderSelectionControls(); applySelection(); });
+    $('stage-site-b').addEventListener('change', (event) => { ui.siteB = event.target.value; renderSelectionControls(); applySelection(); });
     $('stage-connect-btn').addEventListener('click', () => connectSelectedCameras(true));
     $('side-select').addEventListener('change', (event) => { ui.side = event.target.value; renderSelectionControls(); applySelection(); });
-    $('inspector-toggle').addEventListener('click', () => {
-      setInspectorOpen(!document.querySelector('.layout').classList.contains('inspector-open'));
+    document.querySelectorAll('#camera-count-options button').forEach((button) => {
+      button.addEventListener('click', () => setSites({ camera_count: Number(button.dataset.count) }));
     });
-    $('inspector-close').addEventListener('click', () => setInspectorOpen(false));
-    const drawerMedia = window.matchMedia('(max-width: 1120px) and (min-width: 761px)');
-    const syncInspector = () => setInspectorOpen(document.querySelector('.layout').classList.contains('inspector-open'));
-    if (drawerMedia.addEventListener) drawerMedia.addEventListener('change', syncInspector);
-    else drawerMedia.addListener(syncInspector);
+    document.querySelectorAll('#site-count-options button').forEach((button) => {
+      button.addEventListener('click', () => setSites({ site_count: Number(button.dataset.count) }));
+    });
     $('retry-state').addEventListener('click', refreshState);
     $('session-refresh').addEventListener('click', () => runAction('刷新样本集', () => api('/api/state')));
     $('session-new').addEventListener('click', () => runAction('新建样本集', () => api('/api/session/new', { method: 'POST', body: {} })));
@@ -1477,7 +1554,6 @@
       closeModal();
       $('session-modal').hidden = true;
       $('import-modal').hidden = true;
-      setInspectorOpen(false);
     });
   }
 

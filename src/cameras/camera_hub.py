@@ -788,3 +788,34 @@ class CameraHub:
                 return self._intrinsics_values(raw)
             profile = channel.config.get("calib_profile") or "default"
             return self._load_project_intrinsics(profile)
+
+    def intrinsics_detail(self, camera_id) -> dict:
+        """返回内参及其真实来源；不猜测、不伪造数值。"""
+        channel = self._channel(camera_id)
+        if channel is None:
+            return {"values": None, "source": "missing",
+                    "message": f"未知相机：{camera_id}"}
+        with self._lock:
+            if self._is_d435_channel(channel):
+                if channel.camera is None or not channel.connected:
+                    return {"values": None, "source": "missing",
+                            "message": "RealSense 未连接，请先连接相机再自动读取驱动内参"}
+                values = self._intrinsics_values(getattr(channel.camera, "intrinsics", None))
+                if values is None:
+                    return {"values": None, "source": "missing",
+                            "message": "RealSense 驱动未返回有效内参"}
+                return {"values": values, "source": "driver",
+                        "message": "已从 RealSense 驱动读取内参"}
+            profile = channel.config.get("calib_profile") or "default"
+            values = self._load_project_intrinsics(profile)
+            if values is not None:
+                return {"values": values, "source": "profile",
+                        "message": f"已读取标定档案 {profile}"}
+            driver = str(channel.config.get("driver") or "")
+            if driver == "hikvision":
+                message = "海康驱动无法直读内参；请先完成内参标定、导入 JSON，或手动填写"
+            elif driver == "webcam":
+                message = "电脑摄像头没有内参档案；请先标定、导入 JSON，或手动填写"
+            else:
+                message = "没有可用的驱动内参或标定档案；请先标定、导入 JSON，或手动填写"
+            return {"values": None, "source": "missing", "message": message}
