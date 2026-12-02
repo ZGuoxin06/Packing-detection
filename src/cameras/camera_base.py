@@ -24,6 +24,7 @@
 # 品牌名 → (本包子模块, 类名)。惰性导入，避免无关驱动被加载。
 DRIVERS = {
     "hikvision": ("camera_hikvision", "HikVisionCamera"),
+    "webcam": ("camera_webcam", "WebcamCamera"),
 }
 
 

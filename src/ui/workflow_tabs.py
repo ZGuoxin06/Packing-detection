@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import cv2
-from PyQt5.QtCore import Qt, QTimer, QUrl
+from PyQt5.QtCore import QSettings, Qt, QTimer, QUrl
 from PyQt5.QtGui import QTextCursor
 from PyQt5.QtWidgets import (QComboBox, QGroupBox,
                              QHBoxLayout, QLabel,
@@ -17,7 +17,7 @@ from PyQt5.QtWebEngineWidgets import QWebEngineSettings, QWebEngineView
 from config import PROJECT_ROOT
 from src.calibration.web_workbench import LocalCalibrationServer, WorkbenchCore
 from src.cameras.camera_hub import CameraHub
-from src.ui.camera_tabs import AspectRatioPreview
+from src.ui.camera_grid import AspectRatioPreview
 from src.ui.process_runner import launch_console, ProcessLogger, project_root_from_env
 from src.vision import YOLODetector
 
@@ -138,14 +138,18 @@ class CalibrationTab(QWidget):
 
 
 class TrainTab(QWidget):
-    def __init__(self, cam=None, parent=None):
+    def __init__(self, cam=None, parent=None, camera_hub=None):
         super().__init__(parent)
         self.cam = cam
+        self.camera_hub = camera_hub
         self._demo_busy = False
+        self._demo_cam = None
+        self._demo_hub = None
+        self._demo_camera_id = ""
         self._setup_ui()
+        self._refresh_camera_choices()
         self._proc_train = None
         self._proc_build = None
-        self._demo_cam = None
         self._demo_detector = None
         self._demo_timer = QTimer(self)
         self._demo_timer.setInterval(80)
@@ -153,10 +157,49 @@ class TrainTab(QWidget):
 
     def set_active(self, active):
         if active:
-            if self._demo_cam is not None and getattr(self._demo_cam, "connected", False):
-                self._demo_timer.start()
+            self._refresh_camera_choices()
+            if self._demo_detector is not None:
+                connected = bool(
+                    self._demo_cam is not None
+                    and getattr(self._demo_cam, "connected", False)
+                )
+                if self._demo_hub is not None and self._demo_camera_id:
+                    connected = self._demo_hub.is_connected(
+                        self._demo_camera_id)
+                if connected:
+                    self._demo_timer.start()
         else:
             self._demo_timer.stop()
+
+    def _refresh_camera_choices(self):
+        if self.camera_hub is None:
+            self.demo_camera_label.hide()
+            self.demo_camera.hide()
+            return
+        self.demo_camera_label.show()
+        self.demo_camera.show()
+        cameras = self.camera_hub.list_2d_cameras()
+        current = self.demo_camera.currentData()
+        if not current:
+            current = str(QSettings("GeYolo", "CameraPage").value("active", ""))
+        self.demo_camera.blockSignals(True)
+        self.demo_camera.clear()
+        for item in cameras:
+            self.demo_camera.addItem(
+                f"{item.get('label') or item['id']} ({item['id']})",
+                item["id"],
+            )
+        if not cameras:
+            self.demo_camera.addItem("无可用 2D 相机", "")
+        else:
+            index = self.demo_camera.findData(current)
+            if index < 0:
+                hik_index = next(
+                    (i for i, item in enumerate(cameras)
+                     if item.get("driver") == "hikvision"), 0)
+                index = hik_index
+            self.demo_camera.setCurrentIndex(index)
+        self.demo_camera.blockSignals(False)
 
     def _setup_ui(self):
         root = QVBoxLayout(self)
@@ -214,6 +257,11 @@ class TrainTab(QWidget):
         self.demo_model = QComboBox()
         self.demo_model.addItems(_list_best_pt() or ["yolo26n.pt"])
         r3.addWidget(self.demo_model, 1)
+        self.demo_camera_label = QLabel("相机:")
+        self.demo_camera = QComboBox()
+        self.demo_camera.setMinimumWidth(150)
+        r3.addWidget(self.demo_camera_label)
+        r3.addWidget(self.demo_camera)
         self.btn_demo = QPushButton("启动验证")
         self.btn_demo.clicked.connect(self._start_demo)
         self.btn_demo_stop = QPushButton("停止")
@@ -226,7 +274,7 @@ class TrainTab(QWidget):
         self.demo_view = AspectRatioPreview("实时验证画面")
         lay.addWidget(self.demo_view, 1)
 
-        hint = QLabel("验证复用已连接相机A，不自动连接或断开。")
+        hint = QLabel("验证复用所选已连接相机，不自动连接或断开。")
         hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(hint)
 
@@ -282,15 +330,33 @@ class TrainTab(QWidget):
     def _start_demo(self):
         if getattr(self, '_demo_busy', False) or not self.btn_demo.isEnabled():
             return
+        camera_id = str(self.demo_camera.currentData() or "")
+        camera_label = self.demo_camera.currentText() or "所选相机"
         cam = self.cam
-        if cam is None or not getattr(cam, "connected", False):
-            QMessageBox.warning(self, "提示", "请先在相机页显式连接相机A，再启动验证。")
+        use_hub = bool(self.camera_hub is not None and camera_id)
+        if use_hub:
+            if not self.camera_hub.is_connected(camera_id):
+                QMessageBox.warning(
+                    self, "提示",
+                    f"请先在相机与采集页连接 {camera_label}，再启动验证。")
+                return
+        elif cam is None or not getattr(cam, "connected", False):
+            QMessageBox.warning(
+                self, "提示", "请先在相机页显式连接相机，再启动验证。")
             return
         self._demo_busy = True
         self.btn_demo.setEnabled(False)
         try:
-            self._demo_cam = cam
-            self._append_log("[验证] 复用已连接的共享相机A，不改变其连接状态\n")
+            if use_hub:
+                self._demo_hub = self.camera_hub
+                self._demo_camera_id = camera_id
+                self._demo_cam = None
+            else:
+                self._demo_hub = None
+                self._demo_camera_id = ""
+                self._demo_cam = cam
+            self._append_log(
+                f"[验证] 复用已连接相机 {camera_label}，不改变其连接状态\n")
             self._demo_detector = YOLODetector(
                 model_path=self.demo_model.currentText().strip())
             self._demo_timer.start()
@@ -303,11 +369,16 @@ class TrainTab(QWidget):
             self._demo_busy = False
 
     def _demo_tick(self):
-        cam = self._demo_cam
-        if cam is None or not cam.connected or self._demo_detector is None:
-            return
-        frame = cam.get_frame()
-        if frame is None:
+        if self._demo_hub is not None and self._demo_camera_id:
+            if not self._demo_hub.is_connected(self._demo_camera_id):
+                return
+            frame = self._demo_hub.get_frame(self._demo_camera_id)
+        else:
+            cam = self._demo_cam
+            if cam is None or not cam.connected:
+                return
+            frame = cam.get_frame()
+        if frame is None or self._demo_detector is None:
             return
         try:
             dets = self._demo_detector.detect(frame)
@@ -327,6 +398,8 @@ class TrainTab(QWidget):
     def _stop_demo(self):
         self._demo_timer.stop()
         self._demo_cam = None
+        self._demo_hub = None
+        self._demo_camera_id = ""
         self._demo_detector = None
         self.demo_view.clear_image()
         self.demo_view.setText("实时验证画面")

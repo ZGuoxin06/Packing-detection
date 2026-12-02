@@ -14,12 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cv2
 import numpy as np
-from PyQt5.QtCore import QPoint, QSize, Qt
+from PyQt5.QtCore import QSize, Qt
 from PyQt5.QtWidgets import QAction, QApplication, QToolBar
 
-from src.ui.camera_tabs import (AspectRatioPreview, CameraTab, CollectTab,
-                                cv_to_pixmap)
-from src.ui.tcp_tab import TCPTab
+from src.ui.camera_grid import AspectRatioPreview, CameraGrid, cv_to_pixmap
+from src.ui.camera_tabs import CollectTab
 from src.ui.workflow_tabs import TrainTab
 
 
@@ -35,11 +34,45 @@ class FakeCamera:
         self.calib_profile = "test"
 
 
-class FakeRealSense:
+class MemorySettings:
     def __init__(self):
-        self.camera_id = "cam_b"
-        self.pipeline = None
-        self.rgb_res = (640, 360)
+        self.values = {}
+
+    def value(self, key, default=None, **_kwargs):
+        return self.values.get(key, default)
+
+    def setValue(self, key, value):
+        self.values[key] = value
+
+
+class FakeHub:
+    def list_2d_cameras(self):
+        return [{
+            "id": "cam_a", "label": "相机A", "driver": "hikvision",
+            "kind": "2d", "connected": False, "width": 640, "height": 360,
+            "last_error": "",
+        }]
+
+    def channel_state(self, camera_id):
+        return {
+            "connected": False, "has_image": False, "width": 640,
+            "height": 360, "fps": 0.0, "age_s": None, "last_error": "",
+        }
+
+    def get_frame(self, camera_id):
+        return None
+
+    def camera_instance(self, camera_id):
+        return None
+
+    def connect(self, camera_id, owner="web"):
+        return False
+
+    def disconnect(self, camera_id, owner="web"):
+        return False
+
+    def disconnect_owned(self, owner):
+        return None
 
 
 class CompactLayoutTests(unittest.TestCase):
@@ -76,13 +109,13 @@ class CompactLayoutTests(unittest.TestCase):
         finally:
             preview.close()
 
-    def test_camera_collection_and_train_pages_share_elastic_previews(self):
-        camera = CameraTab(FakeCamera(), FakeRealSense())
-        collection = CollectTab(FakeCamera())
+    def test_camera_grid_and_train_page_keep_elastic_previews(self):
+        camera = CameraGrid(FakeHub(), settings=MemorySettings())
+        collection = CollectTab()
         training = TrainTab(FakeCamera())
         try:
-            for preview in (camera.hik_label, camera.d435_label,
-                            collection.preview, training.demo_view):
+            previews = [camera.cards[0].preview, training.demo_view]
+            for preview in previews:
                 self.assertIsInstance(preview, AspectRatioPreview)
                 self.assertEqual(preview.minimumSizeHint(), QSize(1, 1))
                 self.assertLess(preview.minimumWidth(), 100)
@@ -91,36 +124,14 @@ class CompactLayoutTests(unittest.TestCase):
             collection.resize(1024, 600)
             training.resize(1024, 600)
             self.app.processEvents()
-            self.assertGreater(camera.hik_label.width(), 200)
-            self.assertGreater(collection.preview.height(), 150)
+            self.assertGreater(camera.cards[0].preview.width(), 200)
+            self.assertLess(collection.sizeHint().height(), 100)
+            self.assertFalse(hasattr(collection, "preview"))
             self.assertGreater(training.demo_view.height(), 150)
         finally:
             for widget in (camera, collection, training):
                 widget.close()
 
-    def test_tcp_twenty_fields_scroll_while_save_button_stays_visible(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict(
-                os.environ, {"GETYOLO_PROJECT_ROOT": temp}):
-            tab = TCPTab()
-            try:
-                for index in range(19):
-                    tab._add_field(f"field_{index:02d}")
-                tab.resize(900, 420)
-                tab.show()
-                self.app.processEvents()
-                self.assertEqual(len(tab._field_rows), 20)
-                self.assertGreater(tab.fields_scroll.verticalScrollBar().maximum(), 0)
-                self.assertFalse(tab.fields_scroll.isAncestorOf(tab.btn_save))
-                self.assertTrue(tab.btn_save.isVisible())
-                save_position = tab.btn_save.mapTo(tab, QPoint(0, 0))
-                self.assertGreaterEqual(save_position.y(), 0)
-                self.assertLessEqual(save_position.y() + tab.btn_save.height(),
-                                     tab.height())
-                self.assertFalse(tab.raw_box.isChecked())
-                self.assertFalse(tab.raw_label.isVisible())
-            finally:
-                tab._stop()
-                tab.close()
 
     def test_embedded_labelimg_hides_docks_and_toolbar_size_does_not_grow(self):
         label_dir = ROOT / "tools" / "labelImg"

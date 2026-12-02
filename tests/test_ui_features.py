@@ -19,6 +19,7 @@ from PyQt5.QtWidgets import QApplication
 
 from main_ui import _split_ui_args
 from src.data.xjson_to_voc import convert_directory
+from src.cameras.camera_hub import CameraHub
 from src.ui import theme
 from src.ui.camera_tabs import CameraWorkspace
 from src.ui.workflow_tabs import TRAIN_MODEL_GROUPS, TrainTab
@@ -46,6 +47,17 @@ class FakeRealSense:
 
     def get_frames(self):
         return None, None
+
+
+class MemorySettings:
+    def __init__(self):
+        self.values = {}
+
+    def value(self, key, default=None, **_kwargs):
+        return self.values.get(key, default)
+
+    def setValue(self, key, value):
+        self.values[key] = value
 
 
 class EntryAndThemeTests(unittest.TestCase):
@@ -77,20 +89,29 @@ class CameraWorkspaceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_workspace_uses_horizontal_splitter_and_controls_both_timers(self):
-        workspace = CameraWorkspace(FakeCamera(), FakeRealSense())
+    def test_workspace_stacks_bottom_collection_bar_under_grid(self):
+        temp = tempfile.TemporaryDirectory(prefix="geyolo-workspace-")
+        self.addCleanup(temp.cleanup)
+        cam = FakeCamera()
+        d435 = FakeRealSense()
+        hub = CameraHub({"cam_a": cam, "cam_b": d435}, project_root=temp.name)
+        with patch("src.ui.camera_grid.QSettings",
+                   return_value=MemorySettings()):
+            workspace = CameraWorkspace(hub)
         try:
-            self.assertEqual(workspace.splitter.orientation(), Qt.Horizontal)
-            self.assertIs(workspace.camera_tab, workspace.splitter.widget(0))
-            self.assertIs(workspace.collect_tab, workspace.splitter.widget(1))
+            self.assertFalse(hasattr(workspace, "splitter"))
+            self.assertIs(workspace.camera_tab.parent(), workspace)
+            self.assertIs(workspace.collect_tab.parent(), workspace)
+            self.assertEqual(workspace.collect_tab.camera_id, "cam_a")
+            self.assertLess(workspace.collect_tab.sizeHint().height(), 100)
+            self.assertFalse(hasattr(workspace.collect_tab, "preview"))
             workspace.set_active(True)
             self.assertTrue(workspace.camera_tab.timer.isActive())
-            self.assertTrue(workspace.collect_tab.timer.isActive())
             workspace.set_active(False)
             self.assertFalse(workspace.camera_tab.timer.isActive())
-            self.assertFalse(workspace.collect_tab.timer.isActive())
         finally:
             workspace.stop()
+            hub.shutdown()
             workspace.close()
 
 

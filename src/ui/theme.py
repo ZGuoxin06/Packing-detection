@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """GeYolo 蓝白主题。"""
 
+from pathlib import Path
+
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import QApplication
 
@@ -19,6 +21,10 @@ COLORS = {
     "warn": "#d97706",
     "danger": "#dc2626",
 }
+
+_CHEVRON = (
+    Path(__file__).resolve().parent / "assets" / "chevron-down.svg"
+).as_posix()
 
 _STYLESHEET = f"""
 QMainWindow, QDialog {{
@@ -105,8 +111,17 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     background: #ffffff;
 }}
 QComboBox::drop-down {{
-    width: 22px;
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
     border: 0;
+    border-left: 1px solid {COLORS['line']};
+    background: #eef5ff;
+}}
+QComboBox::down-arrow {{
+    image: url("{_CHEVRON}");
+    width: 10px;
+    height: 6px;
 }}
 QComboBox QAbstractItemView {{
     border: 1px solid {COLORS['line']};
@@ -185,6 +200,82 @@ QToolTip {{
     border-radius: 5px;
     color: {COLORS['ink']};
     background: #ffffff;
+}}
+QFrame#cameraCard {{
+    border: 1px solid {COLORS['line']};
+    border-radius: 10px;
+    background: {COLORS['panel']};
+}}
+QFrame#cameraCard[active="true"] {{
+    border: 2px solid {COLORS['blue']};
+    background: #f8fbff;
+}}
+QLabel#cameraSlotTitle, QLabel#pageSectionTitle {{
+    color: {COLORS['blue_dark']};
+    font-weight: 600;
+}}
+QLabel#captureBadge {{
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: #ffffff;
+    background: {COLORS['blue']};
+    font-size: 9pt;
+}}
+QLabel#cameraState {{
+    color: {COLORS['muted']};
+    font-size: 9pt;
+}}
+QLabel#sdkStatus {{
+    padding: 3px 8px;
+    border: 1px solid {COLORS['line']};
+    border-radius: 999px;
+    color: #15803d;
+    background: #e8f8ee;
+    font-size: 9pt;
+}}
+QLabel#sdkStatus[bad="true"] {{
+    color: #b91c1c;
+    border-color: #fecaca;
+    background: #feecec;
+}}
+QLabel#collectSource {{
+    color: {COLORS['blue_dark']};
+    font-weight: 600;
+}}
+QLabel#webcamScanStatus {{
+    color: {COLORS['muted']};
+    font-size: 9pt;
+}}
+QPushButton[small="true"] {{
+    padding: 4px 9px;
+    font-size: 9pt;
+}}
+QLabel#embedPlaceholder {{
+    border: 1px dashed {COLORS['line_strong']};
+    border-radius: 9px;
+    color: {COLORS['muted']};
+    background: {COLORS['soft']};
+    padding: 18px;
+}}
+QWidget#nativeEmbedHost {{
+    background: #0a1220;
+}}
+QWidget#collectBar {{
+    border-top: 1px solid {COLORS['line']};
+    background: {COLORS['panel']};
+}}
+QPushButton[primary="true"] {{
+    color: #ffffff;
+    border-color: {COLORS['blue']};
+    background: {COLORS['blue']};
+}}
+QPushButton[primary="true"]:hover {{
+    background: {COLORS['blue_dark']};
+}}
+QPushButton[primary="true"]:disabled {{
+    color: #e5edf8;
+    border-color: #a9c6f8;
+    background: #a9c6f8;
 }}
 """
 

@@ -169,6 +169,46 @@ class CameraHub:
     def _is_d435_channel(self, channel: _Channel) -> bool:
         return channel.config.get("_kind") == "depth"
 
+    def register_dynamic(self, camera_id, camera, label, driver,
+                         resolution=(640, 480), role="dynamic_2d"):
+        """注册运行时发现的 2D 相机，并补全其通道配置。"""
+        cid = self.register_shared(camera_id, camera) or self._normalise_id(camera_id)
+        channel = self._channel(cid)
+        if channel is None:
+            return ""
+        width, height = int(resolution[0]), int(resolution[1])
+        with self._lock:
+            channel.config.update({
+                "id": cid,
+                "label": str(label or cid),
+                "driver": str(driver or "unknown"),
+                "role": str(role),
+                "calib_profile": "default",
+                "resolution": [width, height],
+                "_kind": "2d",
+            })
+        self._metadata(cid, camera, channel.config)
+        try:
+            camera.driver = str(driver or "unknown")
+        except Exception:
+            pass
+        return cid
+
+    def register_webcam(self, index, label=None, resolution=(640, 480)):
+        """按 OpenCV 索引注册一台未连接的电脑摄像头。"""
+        index = int(index)
+        cid = f"webcam_{index}"
+        if self._channel(cid) is not None:
+            return cid
+        from .camera_base import build_camera
+        camera = build_camera(
+            "webcam", device_index=index,
+            width=int(resolution[0]), height=int(resolution[1]),
+            color_boost=1.0)
+        return self.register_dynamic(
+            cid, camera, label or f"电脑摄像头 {index}", "webcam",
+            resolution=resolution, role="webcam_2d")
+
     def register_shared(self, camera_id, camera):
         """注册/替换共享实例；只建立引用，不连接、启动或停止设备。
 
@@ -540,6 +580,19 @@ class CameraHub:
             return False
         with self._lock:
             return bool(channel.connected)
+
+    def list_2d_cameras(self) -> list[dict]:
+        """只返回 2D 相机，保持配置顺序。"""
+        return [item for item in self.list_cameras() if item.get("kind") == "2d"]
+
+    def camera_instance(self, camera_id):
+        """返回已创建的相机对象；未创建或未知 ID 返回 None。"""
+        channel = self._channel(camera_id)
+        return None if channel is None else channel.camera
+
+    def disconnect_owned(self, owner) -> None:
+        """断开指定 owner 拥有的全部相机。"""
+        self.disconnect_owner(owner)
 
     def list_cameras(self) -> list[dict]:
         """按配置顺序返回只读状态摘要，不访问硬件。"""
