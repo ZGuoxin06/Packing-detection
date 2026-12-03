@@ -57,6 +57,22 @@ class WebcamHubTests(unittest.TestCase):
             self.assertFalse(hub.is_connected(camera_id))
         hub.shutdown()
 
+    def test_connect_failure_preserves_driver_error(self):
+        temp = tempfile.TemporaryDirectory(prefix="geyolo-webcam-hub-")
+        self.addCleanup(temp.cleanup)
+        hub = CameraHub(project_root=temp.name)
+        camera_id = hub.register_webcam(0)
+
+        def fail(camera):
+            camera.last_error = "无法打开电脑摄像头 0"
+            return False
+
+        with patch("src.cameras.camera_webcam.WebcamCamera.connect",
+                   autospec=True, side_effect=fail):
+            self.assertFalse(hub.connect(camera_id, owner="camera_page"))
+        self.assertIn("无法打开", hub.channel_state(camera_id)["last_error"])
+        hub.shutdown()
+
     def test_duplicate_registration_keeps_one_camera(self):
         temp = tempfile.TemporaryDirectory(prefix="geyolo-webcam-hub-")
         self.addCleanup(temp.cleanup)

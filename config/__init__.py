@@ -18,19 +18,113 @@ GeYolo - 全局配置文件
     - 项目根目录自动检测（不再硬编码），移动整个项目文件夹无需改路径
 """
 
+import json
 import os
+import re
 import sys
 
-# ============ 路径配置（自动定位项目根目录） ============
-# 打包为 exe 后，资源根目录 = exe 所在目录（weights/calibration_data/dataset 等外置在 exe 同级）
+# ============ 路径配置（自动定位代码根与数据根） ============
+# 打包为 exe 后，代码根 = exe 所在目录
 if getattr(sys, "frozen", False):
     PROJECT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
     PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATASET_DIR = os.path.join(PROJECT_ROOT, "dataset")
-WEIGHTS_DIR = os.path.join(PROJECT_ROOT, "weights")
+
+# 数据根（dataset/weights 所在目录）解析优先级：
+#   GETYOLO_PROJECT_ROOT 环境变量 > projects/<active> > 旧布局（PROJECT_ROOT）
+# 项目切换在 import 时定死，运行中修改 config/project.json 需重启工作台。
+PROJECTS_DIR = os.path.join(PROJECT_ROOT, "projects")
+ACTIVE_PROJECT_FILE = os.path.join(PROJECT_ROOT, "config", "project.json")
+_PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def _configured_project_name():
+    try:
+        with open(ACTIVE_PROJECT_FILE, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None
+    name = str(data.get("active", "")).strip()
+    return name if _PROJECT_NAME_RE.match(name) else None
+
+
+def active_project_dir():
+    """当前项目目录；未配置或目录不存在时返回 None。"""
+    name = _configured_project_name()
+    if not name:
+        return None
+    path = os.path.join(PROJECTS_DIR, name)
+    return path if os.path.isdir(path) else None
+
+
+def active_project_name():
+    """项目指针指向的项目名（目录存在才算），未启用项目制返回 None。"""
+    project = active_project_dir()
+    return os.path.basename(project) if project else None
+
+
+_ENV_DATA_ROOT = os.environ.get("GETYOLO_PROJECT_ROOT", "").strip()
+DATA_ROOT_FROM_ENV = bool(_ENV_DATA_ROOT and os.path.isdir(_ENV_DATA_ROOT))
+
+
+def _resolve_data_root():
+    if DATA_ROOT_FROM_ENV:
+        return os.path.abspath(_ENV_DATA_ROOT)
+    project = active_project_dir()
+    if project:
+        return project
+    return PROJECT_ROOT
+
+
+DATA_ROOT = _resolve_data_root()
+DATASET_DIR = os.path.join(DATA_ROOT, "dataset")
+DATASET_YAML = os.path.join(DATASET_DIR, "dataset.yaml")
+WEIGHTS_DIR = os.path.join(DATA_ROOT, "weights")
+# 生成物与模型缓存是机器级资源，不随项目复制
 OUTPUT_DIR = os.path.join(PROJECT_ROOT, "output")
-DATA_DIR = os.path.join(PROJECT_ROOT, "data")  # 标定结果存放目录
+# 标定结果绑定相机/安装位（calib_profile），与数据集无关，保持全局
+CALIB_ROOT = PROJECT_ROOT
+
+
+def data_scope():
+    """数据根标识：旧布局为 legacy，项目取目录名（安全字符）。"""
+    if os.path.abspath(DATA_ROOT) == os.path.abspath(PROJECT_ROOT):
+        return "legacy"
+    name = os.path.basename(DATA_ROOT.rstrip("\\/")) or "project"
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name) or "project"
+
+
+def current_project_name():
+    """UI 显示用：当前进程实际使用的数据根名称，旧布局返回 None。"""
+    if os.path.abspath(DATA_ROOT) == os.path.abspath(PROJECT_ROOT):
+        return None
+    return os.path.basename(DATA_ROOT.rstrip("\\/")) or DATA_ROOT
+
+
+def load_class_names(yaml_path=None):
+    """按索引顺序返回 dataset.yaml 的类别名列表（类别唯一权威来源）。"""
+    import yaml
+
+    path = yaml_path or DATASET_YAML
+    with open(path, encoding="utf-8") as handle:
+        cfg = yaml.safe_load(handle) or {}
+    names = cfg.get("names")
+    if isinstance(names, (list, tuple)):
+        ordered = [str(item).strip() for item in names]
+    elif isinstance(names, dict):
+        pairs = sorted((int(key), str(value).strip())
+                       for key, value in names.items())
+        ids = [key for key, _ in pairs]
+        if ids != list(range(len(ids))):
+            raise ValueError("dataset.yaml 的类别 ID 必须从 0 开始连续排列")
+        ordered = [name for _, name in pairs]
+    else:
+        raise ValueError("dataset.yaml 缺少 names")
+    if not ordered or any(not name for name in ordered):
+        raise ValueError("dataset.yaml 的类别名不能为空")
+    if len(set(ordered)) != len(ordered):
+        raise ValueError("dataset.yaml 的类别名不能重复")
+    return ordered
 
 # ============ 相机配置 ============
 # RealSense D435
@@ -60,20 +154,3 @@ ROI_Y_MIN = -0.2
 ROI_Y_MAX = 0.2
 ROI_Z_MIN = 0.05  # 桌面高度以上
 ROI_Z_MAX = 0.3
-
-# ============ 类别定义 ============
-# 与 weights/<MMDD>[_N]/best.pt 内嵌 names 完全一致（顺序=索引，来源 dataset/dataset.yaml）
-# 已核对 weights/0817、weights/0817_1 两个 checkpoint 的 names 与本表同序
-# 2026-08-17: 删 pen/earbuds，新增 bottle/green/red/white（高度不一新物品），共 9 类
-# ⚠ 旧 best.pt 类别表已失效，标注完全部新图后必须重新训练
-CLASS_NAMES = {
-    0: "blue_cube",
-    1: "green_cube",
-    2: "red_cube",
-    3: "yellow_cube",
-    4: "box",
-    5: "bottle",
-    6: "green",
-    7: "red",
-    8: "white",
-}

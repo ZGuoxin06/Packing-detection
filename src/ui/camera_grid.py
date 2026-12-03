@@ -46,6 +46,7 @@ class AspectRatioPreview(QLabel):
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
         self._source = QPixmap()
+        self._cover = False
         self.setAlignment(Qt.AlignCenter)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.setMinimumSize(1, 1)
@@ -62,6 +63,11 @@ class AspectRatioPreview(QLabel):
         self._source = QPixmap()
         super().clear()
 
+    def set_cover(self, cover):
+        """True = 等比放大后居中裁切，填满预览区（无黑边）。"""
+        self._cover = bool(cover)
+        self._refresh_pixmap()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._refresh_pixmap()
@@ -71,6 +77,15 @@ class AspectRatioPreview(QLabel):
             return
         available = self.contentsRect().size()
         if available.width() <= 0 or available.height() <= 0:
+            return
+        if self._cover:
+            scaled = self._source.scaled(
+                available, Qt.KeepAspectRatioByExpanding,
+                Qt.SmoothTransformation)
+            x = max(0, (scaled.width() - available.width()) // 2)
+            y = max(0, (scaled.height() - available.height()) // 2)
+            scaled = scaled.copy(x, y, available.width(), available.height())
+            super().setPixmap(scaled)
             return
         scaled = self._source.scaled(
             available, Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -516,6 +531,7 @@ class CameraGrid(QWidget):
 
     def _webcams_found(self, results):
         found_indices = []
+        registered = []
         for item in results or []:
             try:
                 index = int(item[0] if isinstance(item, (list, tuple)) else item)
@@ -531,15 +547,28 @@ class CameraGrid(QWidget):
             if isinstance(item, (list, tuple)) and len(item) >= 3:
                 resolution = (int(item[1]), int(item[2]))
             try:
-                self.hub.register_webcam(index, resolution=resolution)
+                camera_id = self.hub.register_webcam(index, resolution=resolution)
             except Exception:
                 continue
+            if camera_id:
+                registered.append(camera_id)
         merged = sorted(set(self._saved_webcam_indices()) | set(found_indices))
         self._settings.setValue("webcams", merged)
         self.reload_cameras()
+        selected = ""
+        if registered:
+            visible = [cid for cid in self._assignments[:self._layout_count] if cid]
+            if not visible or not any(self._sdk_available_for(cid) for cid in visible):
+                selected = registered[0]
+                self._camera_changed(0, selected)
         if found_indices:
-            self.webcam_scan_status.setText(
-                f"发现 {len(found_indices)} 个电脑摄像头")
+            if selected:
+                label = (self._cameras.get(selected) or {}).get("label") or selected
+                self.webcam_scan_status.setText(
+                    f"发现 {len(found_indices)} 个电脑摄像头，已选择 {label}，点击“连接”启动")
+            else:
+                self.webcam_scan_status.setText(
+                    f"发现 {len(found_indices)} 个电脑摄像头，请在画面卡中选择后点击“连接”")
         else:
             self.webcam_scan_status.setText("未发现可用电脑摄像头")
 

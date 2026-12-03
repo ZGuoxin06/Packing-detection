@@ -22,7 +22,7 @@ Linux 默认通过 `requirements-linux.txt` 安装 CPU 版 PyTorch；需要 CUDA
 
 已在 Ubuntu 22.04 x86-64 / WSL、Python 3.10.12 的隔离环境中完成全新依赖安装、无硬件测试和 20 秒离屏启动；真实 Ubuntu 桌面与硬件仍需按第 7 节现场验证。
 
-主窗口标题为 **GeYolo 视觉采集与训练工作台**，正常显示 **5 个标签页**：
+主窗口标题为 **GeYolo 视觉采集与训练工作台**（启用项目制时后缀显示当前项目名），正常显示 **5 个标签页**；标签栏上方左侧有「新建项目 / 打开项目 / 保存项目」三个按钮：
 
 | 标签 | 作用 | 主要产出 |
 |---|---|---|
@@ -31,6 +31,8 @@ Linux 默认通过 `requirements-linux.txt` 安装 CPU 版 PyTorch；需要 CUDA
 | 标注 | 内置 labelImg 画框 | `dataset/labels/*.xml` |
 | AI 标注 | X-AnyLabeling 预标注或纯手工标注，JSON 转 VOC | `dataset/labels_xanylabel/*.json`、`dataset/labels/*.xml` |
 | YOLO 训练 | 整理数据集、YOLOv8/YOLO11/YOLO26 训练、验证；验证画面可切换 2D 相机 | `weights/<日期>[_N]/best.pt` |
+
+项目数据在 `projects/<name>/`，没有独立的项目页；新建/打开/保存都在顶部按钮行完成，详见第 8 节。
 
 窗口按可用屏幕面积初始化；预览保持原图比例，训练日志可滚动。如果内置 labelImg 初始化失败，`标注` 页会被省略，其余页仍可使用。相机只在手动点击连接后访问硬件；状态轮询不会自动连接设备。
 
@@ -213,7 +215,7 @@ config/calibration_results/dual_arm_<来源>.yaml
 - 每张画面卡有独立相机下拉、连接/断开按钮和可折叠的曝光/增益参数。
 - **点击任意画面卡**即可把它设为当前采集源，蓝色边框和“采集中”标识会同步到底部采集条。
 - 同一台相机不能重复占用两个画面；选择已占用相机会与对应画面交换。
-- 顶部「扫描电脑摄像头」会在后台探测本机 USB/内置摄像头，找到后加入相机下拉；不会自动连接。
+- 顶部「扫描电脑摄像头」会在后台探测本机 USB/内置摄像头，找到后加入相机下拉；若当前画面没有可用相机（例如海康 MVS 未加载），会自动把第一个扫描到的摄像头选入第一画面，再点击「连接」启动。
 - 扫描到的电脑摄像头索引保存在 `QSettings("GeYolo", "CameraPage")`，重启后仍会列出但保持未连接。
 - 构造页面、切换布局和状态轮询都不会自动连接硬件；必须点击画面里的「连接」。
 - 布局和采集源同样保存在 QSettings，重启后恢复。
@@ -280,10 +282,12 @@ config/calibration_results/dual_arm_<来源>.yaml
 
 1. `启动工作台.bat` 会自动进入本页并尝试启动 X-AnyLabeling；也可以手动点击「启动 X-AnyLabeling」。Windows 下默认尝试把 X 主窗口嵌入工作台，成功后自动最大化窗口、收起启动配置和日志，只保留顶部工具条，X 占满页面。失败或超时会自动保留为独立窗口，可点「嵌入窗口」重试。
 2. 工作台只打开 `dataset/images` 根目录，自动写入九类标签和隔离配置，不会把 `train/val` 副本当作待标注图片。
-3. `weights/*/best.onnx` 会自动出现在模型下拉；也可以选择任意 ONNX。没有 ONNX 时选择「不使用模型（纯手工标注）」仍可正常启动。
-4. 有模型时，在 X 的 **Auto Labeling** 中选择 **(User) GeYolo … YOLO ONNX** 运行推理；无模型时直接手工画框。
-5. `Ctrl+S` 后 JSON 保存到 `dataset/labels_xanylabel/`。回到工作台顶部工具条点击「转换 VOC」，XML 写入 `dataset/labels/`，再到「YOLO 训练」页整理数据集。
-6. 默认跳过已有同名 XML；只有确认要用 X 的结果替换 labelImg 结果时才勾选「覆盖同名」。
+3. 当前项目的 `weights/*/best.onnx` 会自动出现在模型下拉；也可以选择任意 ONNX。没有 ONNX 时选「不使用模型（纯手工标注）」仍可正常启动，并在 X 的 Auto Labeling 里改用内置 YOLOv8（COCO 80 类，含 car/bus/truck），首次使用会联网下载模型。
+4. 有本地模型时，在 X 的 **Auto Labeling** 中选择 **(User) GeYolo … YOLO ONNX** 运行推理；无模型时手工画框或用内置 COCO 模型预标注。
+5. `Ctrl+S` 后 JSON 保存到当前项目的 `dataset/labels_xanylabel/`。回到工作台顶部工具条点击「转换 VOC」，XML 写入 `dataset/labels/`，再到「YOLO 训练」页整理数据集。
+6. 默认跳过已有同名 XML；只有确认要用 X 的结果替换 labelImg 结果时才勾选「覆盖同名」。用内置 COCO 模型预标注时，勾选「忽略未知类别」可跳过不在 `dataset.yaml` 里的类（例如只留 car，丢弃 person/bus 等），否则一个未知类就会让整批转换失败。
+7. 顶部工具条「导入数据集」：选外部文件夹（支持 `<目录>/images + <目录>/labels` 或图片/标注同目录），把图片复制到 `dataset/images`、VOC XML 复制到 `dataset/labels`、X JSON 复制到 `dataset/labels_xanylabel`。只复制不删除源文件，同名跳过；YOLO TXT 会一并复制，但「整理数据集」只读 XML，需要先转换。导入后若 X 已打开，重启或刷新文件列表。
+8. 「XML→X JSON」把 labelImg 的 VOC XML 反向转成 X-AnyLabeling JSON，便于在 X 里继续编辑；VOC 只有矩形，所以导入后也都是矩形。默认跳过已有同名 JSON，勾「覆盖同名」才覆盖。转换后若 X 已打开，需重启或刷新。
 
 X-AnyLabeling 使用独立的 Python 3.11/PyQt6 进程，GetYolo 通过 Windows 原生窗口重父化嵌入，不能在同进程复用它的 PyQt6 组件。嵌入工具条保留「转换 VOC」「标注目录」「覆盖同名」「配置」「分离窗口」；「配置」用于临时展开启动参数。嵌入模式为实验功能：X 的文件/标签模态框可能显示为独立窗口，DPI 或窗口缩放异常时点「分离窗口」即可回到外部模式。缺少 X 时其他页面仍可正常使用。
 
@@ -299,7 +303,7 @@ dataset/images/train、dataset/images/val
 dataset/labels/train、dataset/labels/val
 ```
 
-3. 选择模型、轮数、batch 和 `imgsz`，点击「启动训练」。模型下拉包含 YOLOv8 n/s/m、YOLO11 n/s/m/l/x 和 YOLO26 n/s/m/l/x，默认 `yolo26n.pt`；l/x 在 6GB 显存上可能需降低 batch 或 `imgsz`。
+3. 选择模型、轮数、batch 和 `imgsz`，点击「启动训练」。模型下拉包含 YOLOv8 n/s/m、YOLO11 n/s/m/l/x 和 YOLO26 n/s/m/l/x，默认 `yolo26n.pt`；l/x 在 6GB 显存上可能需降低 batch 或 `imgsz`。YOLO11 五个规格与 `yolov8n.pt`、`yolo26n.pt` 已随仓库根目录提供，离线机器不会再触发联网下载（`.pt` 被 `.gitignore` 忽略，换机需重新拷贝）。若已有车辆专用或 COCO 权重的 `.pt`，可点「导入预训练权重」选择本地文件，训练脚本会用它作为起点。Ultralytics 官方权重为 COCO 80 类（含 car/truck/bus 等），没有官方车专用权重；车专用模型可导入社区权重或用自己的车辆数据微调。
 4. 训练结果按日期保存：
 
 ```text
@@ -317,10 +321,10 @@ best.onnx
 
 点击「打开权重目录」可直接打开 `weights/` 文件夹查看这些产物。
 
-5. 在验证区选择权重和 2D 相机，点击「启动验证」查看类别和置信度。验证只复用所选已连接的相机，不会自动连接或断开相机。
-6. 点击「导入图片验证」选择一张图片，工作台用当前权重离线检测，在预览区显示标注框，并在日志中输出类别统计、置信度和中心点；该操作不访问相机。
+5. 在验证区选择权重和 2D 相机，点击「启动验证」查看类别和置信度。权重下拉先列当前项目 `weights/*/best.pt`，再列仓库根已下载的基础权重（`yolo26n.pt`、`yolo11n/s/m/l/x.pt`、`yolov8n.pt`）；训练结束后下拉会自动刷新。验证只复用所选已连接的相机，不会自动连接或断开相机。
+6. 点击「导入图片验证」选择单张图片；点「导入文件夹」可一次载入整个目录，左侧出现缩略图列表，点哪张验哪张。工作台用当前权重离线检测，在预览区显示标注框，并在日志中输出类别统计、置信度和中心点；该操作不访问相机。两侧留白不喜欢可勾「铺满画面」：等比放大后居中裁切，填满预览区（会裁掉部分边缘）。
 
-参数区保持紧凑，验证预览占用剩余空间；日志可滚动，不会挤掉启动按钮。训练要求当前解释器包含 `ultralytics`、PyTorch 和 OpenCV。
+训练参数与按钮占一行，验证与图片导入占一行；文件夹验证左侧缩略图固定 240px 宽（160×120）。验证预览占用剩余空间；日志可滚动，不会挤掉启动按钮。训练要求当前解释器包含 `ultralytics`、PyTorch 和 OpenCV。
 
 ---
 
@@ -377,3 +381,32 @@ best.onnx
 6. 质量门和警告确认不能替代真机验证；首次使用新档案应先做小范围安全验证。
 7. 新会话使用项目内相对目录；旧 Windows 绝对路径档案迁移到 Linux 后必须重新定位或重新导入，不能假定原路径有效。
 8. Ubuntu 无硬件启动不代表硬件迁移完成；真实相机、双目同步、Pallas 只读反馈和 Linux MVS 采集精度仍需现场联调。
+
+---
+
+## 8. 项目管理（projects/）
+
+每个项目拥有独立的 `dataset/` 与 `weights/`，互不串数据；类别表唯一权威是**当前项目**的 `dataset/dataset.yaml`。没有独立的项目页，所有项目操作在标签栏上方的按钮行完成。
+
+**数据根解析优先级**（`config/__init__.py`）：
+
+```text
+GETYOLO_PROJECT_ROOT 环境变量 > projects/<active>（读 config/project.json） > 旧布局（仓库根）
+```
+
+派生目录：`DATASET_DIR`、`WEIGHTS_DIR`、`DATASET_YAML`。`OUTPUT_DIR` 与标定结果是机器级资源，始终留在仓库根。
+
+1. 「新建项目」：项目名仅允许字母/数字/下划线/短横线；类别模板可选「复制当前项目」「COCO-car（car）」「自定义（逗号分隔）」。勾选“创建后切换”会直接写指针并提示重启。
+2. 「打开项目」：从 `projects/` 下已有项目中选择并切换。写 `config/project.json`，**必须重启工作台**才生效；弹窗可「立即重启」（会保留当前启动参数，如 `--ai-labeling`）。
+3. 「保存项目」：编辑当前项目的备注与类别表并显式落盘。类别表只允许在末尾追加；如果改动/删除了已有类别，会弹窗警告“已有标注索引会错位”，确认后才写入。类别变化需重启后才会应用到 labelImg / AI 标注 / 训练页。旧布局（无当前项目）下保存的是仓库根 `dataset/dataset.yaml`。
+4. 新建/打开/重启前会检测 YOLO 训练、整理数据集、实时验证、X-AnyLabeling 是否在运行，确认后先停止再切换。
+5. 标定结果绑定相机与 `calib_profile`，**不随项目切换**；换项目沿用同一套标定，换相机/安装位需重新标定。
+6. 旧布局迁移（只复制、不删除原文件）：
+
+   ```bash
+   python scripts/migrate_to_projects.py --name cubes --dry-run
+   python scripts/migrate_to_projects.py --name cubes --activate
+   ```
+
+7. X-AnyLabeling 的类别表、模型配置与日志按项目放在 `output/xanylabeling/projects/<项目名>/`；内置模型缓存统一在 `output/xanylabeling/home/`，所有项目共用，不会重复下载。labelImg 的类别表在启动时按项目生成到 `output/labelimg/<项目名>/`。
+8. `projects/` 与 `config/project.json` 是本机状态，已在 `.gitignore` 中忽略。

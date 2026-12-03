@@ -7,15 +7,16 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PyQt5.QtCore import QSettings, Qt, QTimer, QUrl
-from PyQt5.QtGui import QDesktopServices, QTextCursor
-from PyQt5.QtWidgets import (QApplication, QComboBox, QFileDialog, QGroupBox,
-                             QHBoxLayout, QLabel,
-                             QMessageBox, QPushButton, QSizePolicy,
-                             QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+from PyQt5.QtCore import QSettings, QSize, Qt, QTimer, QUrl
+from PyQt5.QtGui import QDesktopServices, QIcon, QTextCursor
+from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
+                             QGroupBox, QHBoxLayout, QLabel, QListWidget,
+                             QListWidgetItem, QMessageBox, QPushButton,
+                             QSizePolicy, QSpinBox, QTextEdit, QVBoxLayout,
+                             QWidget)
 from PyQt5.QtWebEngineWidgets import QWebEngineSettings, QWebEngineView
 
-from config import PROJECT_ROOT
+from config import DATA_ROOT, PROJECT_ROOT
 from src.calibration.web_workbench import LocalCalibrationServer, WorkbenchCore
 from src.cameras.camera_hub import CameraHub
 from src.ui.camera_grid import AspectRatioPreview
@@ -24,7 +25,19 @@ from src.vision import YOLODetector
 
 
 def _root():
-    return project_root_from_env() or PROJECT_ROOT
+    return project_root_from_env() or DATA_ROOT
+
+
+def _resolve_weight_path(name):
+    """权重名 → 绝对路径：先查项目数据根，再查代码根，都没有就原样交给 ultralytics。"""
+    text = str(name or "").strip()
+    if not text or os.path.isabs(text):
+        return text
+    for base in (_root(), PROJECT_ROOT):
+        candidate = os.path.join(base, text)
+        if os.path.isfile(candidate):
+            return candidate
+    return text
 
 
 def _list_best_pt():
@@ -37,6 +50,23 @@ def _list_best_pt():
                 out.append((os.path.getmtime(p), os.path.relpath(p, _root())))
     out.sort(key=lambda t: -t[0])
     return [p for _, p in out]
+
+
+def _list_demo_models():
+    """验证下拉：项目内训练产物优先，其次仓库根可用的基础权重。"""
+    models = list(_list_best_pt())
+    try:
+        bases = [name for name in os.listdir(PROJECT_ROOT)
+                 if name.lower().endswith(".pt")
+                 and os.path.isfile(os.path.join(PROJECT_ROOT, name))]
+    except OSError:
+        bases = []
+    bases.sort(key=lambda name: (0 if name == "yolo26n.pt" else 1,
+                                 name.lower()))
+    for name in bases:
+        if name not in models:
+            models.append(name)
+    return models or ["yolo26n.pt"]
 
 
 def _make_log():
@@ -53,6 +83,10 @@ TRAIN_MODEL_GROUPS = {
                "yolo11l.pt", "yolo11x.pt"),
     "YOLOv8": ("yolov8n.pt", "yolov8s.pt", "yolov8m.pt"),
 }
+DEFAULT_MODEL_TOOLTIP = (
+    "YOLO26 / YOLO11 / YOLOv8 COCO 预训练模型；"
+    "l/x 在 6GB 显存上请降低 batch 或 imgsz。"
+    "也可用右侧按钮导入本地 .pt。")
 
 
 class CalibrationTab(QWidget):
@@ -217,9 +251,14 @@ class TrainTab(QWidget):
                 self.model_combo.insertSeparator(self.model_combo.count())
             self.model_combo.addItems(models)
         self.model_combo.setCurrentText("yolo26n.pt")
-        self.model_combo.setToolTip(
-            "YOLO26 / YOLO11 / YOLOv8；l/x 在 6GB 显存上请降低 batch 或 imgsz。")
+        self.model_combo.setToolTip(DEFAULT_MODEL_TOOLTIP)
+        self.model_combo.currentIndexChanged.connect(self._update_model_tooltip)
         r1.addWidget(self.model_combo)
+        self.btn_pretrained = QPushButton("导入预训练权重")
+        self.btn_pretrained.setToolTip(
+            "选择本地 .pt 作为训练起点，例如 COCO 权重、车辆专用权重或上次训练的 best.pt")
+        self.btn_pretrained.clicked.connect(self._import_pretrained_weight)
+        r1.addWidget(self.btn_pretrained)
         r1.addWidget(QLabel("轮数:"))
         self.epochs_spin = QSpinBox()
         self.epochs_spin.setRange(1, 2000)
@@ -236,10 +275,6 @@ class TrainTab(QWidget):
         self.imgsz_spin.setSingleStep(32)
         self.imgsz_spin.setValue(640)
         r1.addWidget(self.imgsz_spin)
-        r1.addStretch(1)
-        lay.addLayout(r1)
-
-        r2 = QHBoxLayout()
         self.btn_train = QPushButton("启动训练")
         self.btn_train.clicked.connect(self._start_train)
         self.btn_stop = QPushButton("停止训练")
@@ -250,44 +285,61 @@ class TrainTab(QWidget):
         self.btn_open_weights = QPushButton("打开权重目录")
         self.btn_open_weights.setToolTip("打开 weights 目录，查看各次训练的 best.pt / best.onnx")
         self.btn_open_weights.clicked.connect(self._open_weights_dir)
-        r2.addWidget(self.btn_train)
-        r2.addWidget(self.btn_stop)
-        r2.addWidget(self.btn_build)
-        r2.addWidget(self.btn_open_weights)
-        r2.addStretch(1)
-        lay.addLayout(r2)
+        r1.addWidget(self.btn_train)
+        r1.addWidget(self.btn_stop)
+        r1.addWidget(self.btn_build)
+        r1.addWidget(self.btn_open_weights)
+        r1.addStretch(1)
+        lay.addLayout(r1)
 
-        r3 = QHBoxLayout()
-        r3.addWidget(QLabel("权重:"))
+        r2 = QHBoxLayout()
+        r2.addWidget(QLabel("权重:"))
         self.demo_model = QComboBox()
-        self.demo_model.addItems(_list_best_pt() or ["yolo26n.pt"])
-        r3.addWidget(self.demo_model, 1)
+        self.demo_model.setMinimumWidth(160)
+        self.demo_model.addItems(_list_demo_models())
+        r2.addWidget(self.demo_model, 1)
         self.demo_camera_label = QLabel("相机:")
         self.demo_camera = QComboBox()
-        self.demo_camera.setMinimumWidth(150)
-        r3.addWidget(self.demo_camera_label)
-        r3.addWidget(self.demo_camera)
+        self.demo_camera.setMinimumWidth(140)
+        r2.addWidget(self.demo_camera_label)
+        r2.addWidget(self.demo_camera)
         self.btn_demo = QPushButton("启动验证")
         self.btn_demo.clicked.connect(self._start_demo)
         self.btn_demo_stop = QPushButton("停止")
         self.btn_demo_stop.setEnabled(False)
         self.btn_demo_stop.clicked.connect(self._stop_demo)
-        r3.addWidget(self.btn_demo)
-        r3.addWidget(self.btn_demo_stop)
-        lay.addLayout(r3)
-
-        r4 = QHBoxLayout()
+        r2.addWidget(self.btn_demo)
+        r2.addWidget(self.btn_demo_stop)
         self.btn_image_demo = QPushButton("导入图片验证")
         self.btn_image_demo.setToolTip("选择一张图片，用当前权重离线检测并在预览区显示标注结果")
         self.btn_image_demo.clicked.connect(self._start_image_demo)
+        self.btn_folder_demo = QPushButton("导入文件夹")
+        self.btn_folder_demo.setToolTip("选择一个文件夹，左侧列出缩略图，点击逐张验证")
+        self.btn_folder_demo.clicked.connect(self._import_image_folder)
+        self.fill_check = QCheckBox("铺满画面")
+        self.fill_check.setToolTip("等比放大并居中裁切，填满预览区、消除两侧黑边")
+        self.fill_check.toggled.connect(self._set_preview_fill)
         self.image_status = QLabel("未选择验证图片")
         self.image_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        r4.addWidget(self.btn_image_demo)
-        r4.addWidget(self.image_status, 1)
-        lay.addLayout(r4)
+        r2.addWidget(self.btn_image_demo)
+        r2.addWidget(self.btn_folder_demo)
+        r2.addWidget(self.fill_check)
+        r2.addWidget(self.image_status, 1)
+        lay.addLayout(r2)
 
+        preview_row = QHBoxLayout()
+        self.thumb_list = QListWidget()
+        self.thumb_list.setIconSize(QSize(160, 120))
+        self.thumb_list.setFixedWidth(240)
+        self.thumb_list.setUniformItemSizes(True)
+        self.thumb_list.setVisible(False)
+        self.thumb_list.itemClicked.connect(self._on_thumb_clicked)
+        self.thumb_list.itemActivated.connect(self._on_thumb_clicked)
+        preview_row.addWidget(self.thumb_list)
         self.demo_view = AspectRatioPreview("实时验证画面")
-        lay.addWidget(self.demo_view, 1)
+        self.demo_view.setStyleSheet("background:#eef1f4;color:#777;")
+        preview_row.addWidget(self.demo_view, 1)
+        lay.addLayout(preview_row, 1)
 
         hint = QLabel("实时验证复用所选已连接相机；图片验证离线运行，不访问相机。")
         hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -299,15 +351,58 @@ class TrainTab(QWidget):
 
         root.addWidget(box)
 
+    def _update_model_tooltip(self, _index=None):
+        data = self.model_combo.currentData()
+        self.model_combo.setToolTip(
+            f"当前预训练权重：{data}" if data else DEFAULT_MODEL_TOOLTIP)
+
+    def _import_pretrained_weight(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择预训练权重", _root(),
+            "PyTorch 权重 (*.pt);;所有文件 (*)")
+        if path:
+            self._apply_pretrained_weight(path)
+
+    def _apply_pretrained_weight(self, path):
+        resolved = os.path.abspath(path)
+        if not os.path.isfile(resolved):
+            QMessageBox.warning(self, "提示", f"预训练权重不存在：{resolved}")
+            return
+        root = os.path.abspath(_root())
+        try:
+            payload = os.path.relpath(resolved, root)
+        except ValueError:
+            payload = resolved
+        if payload.startswith(".."):
+            payload = resolved
+        for index in range(self.model_combo.count()):
+            if self.model_combo.itemData(index) == payload:
+                self.model_combo.setCurrentIndex(index)
+                return
+        self.model_combo.addItem(
+            f"自定义：{os.path.basename(resolved)}", payload)
+        self.model_combo.setCurrentIndex(self.model_combo.count() - 1)
+
     def _start_train(self):
         if self._proc_train and self._proc_train.is_running:
             self._append_log("训练已在运行中\n")
             return
+        model_name = str(
+            self.model_combo.currentData() or self.model_combo.currentText())
+        custom = self.model_combo.currentData()
+        if custom:
+            candidate = str(custom)
+            if not os.path.isabs(candidate):
+                candidate = os.path.join(_root(), candidate)
+            if not os.path.isfile(candidate):
+                QMessageBox.warning(
+                    self, "提示", f"预训练权重不存在：{candidate}")
+                return
         self.log.clear()
         self._append_log("启动训练...\n")
         args = [sys.executable, "-m", "src.data.train",
-                "dataset/dataset.yaml",
-                "--model", self.model_combo.currentText(),
+                os.path.join(_root(), "dataset", "dataset.yaml"),
+                "--model", _resolve_weight_path(model_name),
                 "--epochs", str(self.epochs_spin.value()),
                 "--batch", str(self.batch_spin.value()),
                 "--imgsz", str(self.imgsz_spin.value())]
@@ -327,6 +422,14 @@ class TrainTab(QWidget):
         self.btn_train.setEnabled(True)
         self.btn_stop.setEnabled(False)
         self._append_log(f"\n[训练结束] 退出码 {code}\n")
+        current = self.demo_model.currentText()
+        self.demo_model.blockSignals(True)
+        self.demo_model.clear()
+        self.demo_model.addItems(_list_demo_models())
+        index = self.demo_model.findText(current)
+        if index >= 0:
+            self.demo_model.setCurrentIndex(index)
+        self.demo_model.blockSignals(False)
 
     def _run_build(self):
         if self._proc_build and self._proc_build.is_running:
@@ -360,15 +463,71 @@ class TrainTab(QWidget):
         return vis
 
     def _start_image_demo(self):
-        model_path = self.demo_model.currentText().strip()
-        if not model_path:
-            QMessageBox.warning(self, "提示", "请先选择权重。")
-            return
         path, _ = QFileDialog.getOpenFileName(
             self, "选择验证图片", os.path.join(_root(), "dataset", "images"),
             "图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*)")
-        if not path:
+        if path:
+            self._validate_image_path(path)
+
+    def _import_image_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "选择验证图片文件夹",
+            os.path.join(_root(), "dataset", "images"))
+        if not folder:
             return
+        exts = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+        try:
+            names = sorted(
+                name for name in os.listdir(folder)
+                if name.lower().endswith(exts)
+                and os.path.isfile(os.path.join(folder, name)))
+        except OSError as exc:
+            QMessageBox.warning(self, "读取失败", str(exc))
+            return
+        if not names:
+            QMessageBox.information(self, "没有图片", "该文件夹里没有支持的图片。")
+            return
+        self.thumb_list.blockSignals(True)
+        self.thumb_list.clear()
+        for name in names:
+            path = os.path.join(folder, name)
+            item = QListWidgetItem(QIcon(path), name)
+            item.setData(Qt.UserRole, path)
+            item.setToolTip(path)
+            self.thumb_list.addItem(item)
+        self.thumb_list.blockSignals(False)
+        self.thumb_list.setVisible(True)
+        self.thumb_list.setCurrentRow(0)
+        self.image_status.setText(f"已载入 {len(names)} 张，点击左侧缩略图逐张验证")
+        self._validate_image_path(os.path.join(folder, names[0]))
+
+    def _on_thumb_clicked(self, item):
+        path = item.data(Qt.UserRole)
+        if path:
+            self._validate_image_path(path)
+
+    def _sync_thumb_selection(self, path):
+        if self.thumb_list.count() == 0 or self.thumb_list.isHidden():
+            return
+        target = os.path.abspath(path)
+        for row in range(self.thumb_list.count()):
+            item = self.thumb_list.item(row)
+            if os.path.abspath(str(item.data(Qt.UserRole) or "")) == target:
+                if self.thumb_list.currentRow() != row:
+                    self.thumb_list.blockSignals(True)
+                    self.thumb_list.setCurrentRow(row)
+                    self.thumb_list.blockSignals(False)
+                return
+
+    def _set_preview_fill(self, checked):
+        self.demo_view.set_cover(checked)
+
+    def _validate_image_path(self, path):
+        model_path = _resolve_weight_path(self.demo_model.currentText())
+        if not model_path:
+            QMessageBox.warning(self, "提示", "请先选择权重。")
+            return
+        self._sync_thumb_selection(path)
         self._stop_demo()
         name = os.path.basename(path)
         self.image_status.setText(f"正在验证 {name}…")
@@ -438,7 +597,7 @@ class TrainTab(QWidget):
             self._append_log(
                 f"[验证] 复用已连接相机 {camera_label}，不改变其连接状态\n")
             self._demo_detector = YOLODetector(
-                model_path=self.demo_model.currentText().strip())
+                model_path=_resolve_weight_path(self.demo_model.currentText()))
             self._demo_timer.start()
             self.btn_demo_stop.setEnabled(True)
             self.image_status.setText("实时相机验证中")

@@ -144,7 +144,14 @@ class TrainModelTests(unittest.TestCase):
                 logger.is_running = False
                 tab._start_train()
                 args = logger.start.call_args.args[0]
-                self.assertEqual(args[args.index("--model") + 1], "yolo11x.pt")
+                model_arg = args[args.index("--model") + 1]
+                # 本地已有 yolo11x.pt 时解析为绝对路径，避免子进程 cwd 漂移
+                self.assertEqual(os.path.basename(model_arg), "yolo11x.pt")
+                self.assertTrue(os.path.isfile(model_arg))
+                data_yaml = args[3]
+                self.assertTrue(os.path.isabs(data_yaml))
+                self.assertTrue(data_yaml.endswith(
+                    os.path.join("dataset", "dataset.yaml")))
         finally:
             tab.close()
 
@@ -162,6 +169,26 @@ class TrainModelTests(unittest.TestCase):
                         Path(open_url.call_args.args[0].toLocalFile()), expected)
                 finally:
                     tab.close()
+
+    def test_imported_pretrained_weight_is_used_for_training(self):
+        with tempfile.TemporaryDirectory(prefix="getyolo-pretrained-") as tmp:
+            weight = Path(tmp) / "vehicle_coco.pt"
+            weight.write_bytes(b"pt")
+            tab = TrainTab(FakeCamera())
+            try:
+                with patch("src.ui.workflow_tabs.QFileDialog.getOpenFileName",
+                           return_value=(str(weight), "")):
+                    tab.btn_pretrained.click()
+                self.assertEqual(tab.model_combo.currentData(), str(weight))
+                self.assertIn("vehicle_coco.pt", tab.model_combo.currentText())
+                with patch("src.ui.workflow_tabs.ProcessLogger") as logger_cls:
+                    logger = logger_cls.return_value
+                    logger.is_running = False
+                    tab._start_train()
+                    args = logger.start.call_args.args[0]
+                    self.assertEqual(args[args.index("--model") + 1], str(weight))
+            finally:
+                tab.close()
 
     def test_image_validation_renders_selected_picture(self):
         class FakeDetector:
@@ -221,7 +248,8 @@ class XAnyLaunchConfigTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_manual_mode_has_no_custom_model(self):
-        config = prepare_launch(str(self.exe), None, root=str(self.root))
+        config = prepare_launch(str(self.exe), None, root=str(self.root),
+                               work_dir=str(self.root / "xanylabeling"))
         self.assertEqual(config.display_name, "纯手工标注（无预标注模型）")
         self.assertEqual(config.model_config_path, "")
         app_config = yaml.safe_load(Path(config.app_config_path).read_text(
@@ -232,12 +260,32 @@ class XAnyLaunchConfigTests(unittest.TestCase):
         self.assertIn("--config", config.args)
 
     def test_onnx_mode_registers_newest_model(self):
-        config = prepare_launch(str(self.exe), str(self.model), root=str(self.root))
+        config = prepare_launch(str(self.exe), str(self.model),
+                               root=str(self.root),
+                               work_dir=str(self.root / "xanylabeling"))
         self.assertIn("GeYolo run1", config.display_name)
         model = yaml.safe_load(Path(config.model_config_path).read_text(
             encoding="utf-8"))
         self.assertEqual(model["model_path"], str(self.model))
         self.assertEqual(model["classes"], ["alpha", "beta"])
+
+    def test_prepare_launch_merges_user_settings(self):
+        work = self.root / "xanylabeling"
+        home = work / "home"
+        home.mkdir(parents=True)
+        (home / ".anylabelingrc").write_text(
+            yaml.safe_dump({
+                "language": "zh_CN",
+                "theme": "dark",
+                "custom_models": [{"name": "stale"}],
+            }), encoding="utf-8")
+        config = prepare_launch(str(self.exe), None, root=str(self.root),
+                                work_dir=str(work))
+        app = yaml.safe_load(Path(config.app_config_path).read_text(
+            encoding="utf-8"))
+        self.assertEqual(app["language"], "zh_CN")
+        self.assertEqual(app["theme"], "dark")
+        self.assertEqual(app["custom_models"], [])
 
 
 class XAnyLabelTabTests(unittest.TestCase):
@@ -254,7 +302,8 @@ class XAnyLabelTabTests(unittest.TestCase):
             yaml.safe_dump({"names": {0: "alpha"}}), encoding="utf-8")
         exe = root / "anylabeling.exe"
         exe.write_bytes(b"exe")
-        config = prepare_launch(str(exe), None, root=str(root))
+        config = prepare_launch(str(exe), None, root=str(root),
+                               work_dir=str(root / "xanylabeling"))
         proc = MagicMock()
         proc.poll.return_value = None
         settings = MagicMock()

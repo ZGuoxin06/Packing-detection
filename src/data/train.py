@@ -35,8 +35,20 @@ from ultralytics import YOLO
 # 将项目根目录加入模块搜索路径（本文件位于 src/data/ 下）
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from config import (DATASET_DIR, WEIGHTS_DIR, YOLO_MODEL, YOLO_EPOCHS,
-                    YOLO_BATCH, YOLO_IMG_SZ)
+from config import (DATA_ROOT, DATASET_DIR, PROJECT_ROOT, WEIGHTS_DIR,
+                    YOLO_MODEL, YOLO_EPOCHS, YOLO_BATCH, YOLO_IMG_SZ)
+
+
+def _resolve_model_path(model_name):
+    """权重名 → 绝对路径：数据根 → 代码根 → 原样交给 ultralytics 下载。"""
+    name = str(model_name or YOLO_MODEL).strip()
+    if os.path.isabs(name) or os.path.exists(name):
+        return name
+    for base in (DATA_ROOT, PROJECT_ROOT):
+        candidate = os.path.join(base, name)
+        if os.path.isfile(candidate):
+            return candidate
+    return name
 
 
 def _today_tag():
@@ -66,11 +78,15 @@ def train_yolo(data_yaml=None, model_name=None, epochs=None, batch=None,
         imgsz: 输入尺寸（覆盖 YOLO_IMG_SZ）
     """
     # 加载预训练模型
-    model = YOLO(model_name or YOLO_MODEL)
+    model = YOLO(_resolve_model_path(model_name))
 
     # 如果没有指定data_yaml,使用默认路径
     if data_yaml is None:
         data_yaml = os.path.join(DATASET_DIR, "dataset.yaml")
+    elif not os.path.isabs(data_yaml):
+        candidate = os.path.join(DATA_ROOT, data_yaml)
+        if os.path.isfile(candidate):
+            data_yaml = candidate
 
     # 确保输出目录存在
     os.makedirs(WEIGHTS_DIR, exist_ok=True)

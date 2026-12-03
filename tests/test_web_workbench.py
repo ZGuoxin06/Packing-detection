@@ -436,7 +436,7 @@ class WebAssetContractTests(unittest.TestCase):
             self.assertIn(f"{workflow}:", self.js)
         self.assertIn("document.activeElement !== node.ip", self.js)
         self.assertIn("input.dataset.dirty !== '1'", self.js)
-        self.assertIn("Site 表示相机安装位置", self.html)
+        self.assertNotIn("Site 表示相机安装位置", self.html)
         self.assertIn("/api/sites", self.js)
         self.assertIn("/api/intrinsics/auto", self.js)
         self.assertIn("/api/open-folder", self.js)
