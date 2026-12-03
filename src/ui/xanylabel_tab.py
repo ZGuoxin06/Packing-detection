@@ -26,6 +26,7 @@ from PyQt5.QtWidgets import (
 )
 from config import DATASET_DIR, DATA_ROOT, OUTPUT_DIR
 from src.data.import_dataset import import_dataset, plan_import
+from src.data.xml_to_xjson import convert_directory as convert_xml_to_json
 from src.data.xjson_to_voc import convert_directory
 from src.ui import native_embed
 from src.ui.process_runner import launch_gui
@@ -188,6 +189,11 @@ class XAnyLabelTab(QWidget):
         self.btn_convert_quick = QPushButton("转换 VOC")
         self.btn_convert_quick.clicked.connect(self._convert_annotations)
         embed_bar.addWidget(self.btn_convert_quick)
+        self.btn_xml_to_json = QPushButton("XML→X JSON")
+        self.btn_xml_to_json.setToolTip(
+            "把 labelImg 的 VOC XML 转回 X-AnyLabeling JSON，便于在 X 里继续编辑")
+        self.btn_xml_to_json.clicked.connect(self._xml_to_xjson)
+        embed_bar.addWidget(self.btn_xml_to_json)
         self.btn_open_ann_quick = QPushButton("标注目录")
         self.btn_open_ann_quick.clicked.connect(
             lambda: self._open_dir(os.path.join(DATASET_DIR,
@@ -485,6 +491,25 @@ class XAnyLabelTab(QWidget):
         QMessageBox.information(
             self, "导入完成",
             result.summary() + "\n\nX 若已打开，请重启或刷新文件列表。")
+
+    def _xml_to_xjson(self):
+        try:
+            result = convert_xml_to_json(
+                overwrite=self.overwrite_check.isChecked())
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "转换失败", str(exc))
+            return
+        self._append_log(result.summary() + "\n")
+        for error in result.errors:
+            self._append_log(f"[错误] {error}\n")
+        if not result.ok:
+            details = "\n".join(result.errors[:8])
+            QMessageBox.critical(
+                self, "转换失败", "未写入任何 JSON，请修正以下问题:\n" + details)
+            return
+        QMessageBox.information(
+            self, "转换完成",
+            result.summary() + "\n\nX 若已打开，重启或刷新后可在原图上继续编辑。")
 
     def _convert_annotations(self):
         try:
