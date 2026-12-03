@@ -29,13 +29,13 @@ import xml.etree.ElementTree as ET
 
 import yaml  # ultralytics 依赖自带
 
-# 项目根目录（本文件位于 src/data/ 下；打包后取 exe 所在目录）
-if getattr(sys, "frozen", False):
-    ROOT = os.path.dirname(os.path.abspath(sys.executable))
-else:
-    ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DATASET = os.path.join(ROOT, "dataset")
-YAML_PATH = os.path.join(DATASET, "dataset.yaml")
+# 代码根仅用于导入 config；数据根由 config.DATA_ROOT 统一解析
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+from config import DATASET_DIR, DATASET_YAML  # noqa: E402
+
+DATASET = DATASET_DIR
+YAML_PATH = DATASET_YAML
 IMG_SRC = os.path.join(DATASET, "images")
 # 标注 XML 目录：labelImg 保存到 dataset/labels（根目录）；转换输出到 labels/train|val
 ANN_DIR = os.path.join(DATASET, "labels")
@@ -88,6 +88,36 @@ def rebuild(split_dir):
     os.makedirs(split_dir, exist_ok=True)
 
 
+def split_train_val(entries):
+    """按文件名前缀分层切分；全部为单张组时退化为全局随机切分。
+
+    前缀分组的目的是避免某类在 val 占比失衡（曾出现 green_cube 3% /
+    yellow_cube 32%）。但随机命名（如哈希文件名）会让每组只有 1 张、
+    val 变成空集，此时改为全局 80/20 随机切分。
+    """
+    groups = {}
+    for base, _objs in entries:
+        prefix = base.rsplit("_", 1)[0] if "_" in base else base
+        groups.setdefault(prefix, []).append(base)
+    rng = random.Random(SPLIT_SEED)
+    val_bases = set()
+    for prefix, bases in sorted(groups.items()):
+        rng.shuffle(bases)
+        if len(bases) == 1:
+            n_val = 0          # 单张组不进 val（该类会失去全部训练样本）
+        else:
+            n_val = max(1, round(len(bases) * VAL_RATIO))
+        val_bases.update(bases[:n_val])
+        print(f"  组 {prefix:<14} {len(bases):3d} 张 → val {n_val}")
+    if not val_bases and len(entries) > 1:
+        bases = [base for base, _objs in entries]
+        rng.shuffle(bases)
+        n_val = max(1, round(len(bases) * VAL_RATIO))
+        val_bases.update(bases[:n_val])
+        print(f"  文件名无共同前缀 → 全局随机切分: val {n_val}")
+    return val_bases
+
+
 def main():
     ann_dir = sys.argv[1] if len(sys.argv) > 1 else ANN_DIR
     name2id = load_class_map(YAML_PATH)
@@ -115,22 +145,8 @@ def main():
         print("没有可用的标注，退出")
         return
 
-    # 切分: 按文件名前缀分层抽样（每类图片固定 20% 进 val，避免整库随机切
-    # 导致某类在 val 占比失衡——曾出现 green_cube 3% / yellow_cube 32%）
-    groups = {}
-    for base, objs in entries:
-        prefix = base.rsplit("_", 1)[0] if "_" in base else base
-        groups.setdefault(prefix, []).append(base)
-    rng = random.Random(SPLIT_SEED)
-    val_bases = set()
-    for prefix, bases in sorted(groups.items()):
-        rng.shuffle(bases)
-        if len(bases) == 1:
-            n_val = 0          # 单张组不进 val（该类会失去全部训练样本）
-        else:
-            n_val = max(1, round(len(bases) * VAL_RATIO))
-        val_bases.update(bases[:n_val])
-        print(f"  组 {prefix:<14} {len(bases):3d} 张 → val {n_val}")
+    # 切分: 按文件名前缀分层抽样；无共同前缀时由 split_train_val 兜底
+    val_bases = split_train_val(entries)
     print(f"\n切分: 训练 {len(entries) - len(val_bases)} 张 / 验证 {len(val_bases)} 张")
 
     for part in ("train", "val"):

@@ -9,7 +9,7 @@ import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
-from config import PROJECT_ROOT
+from config import DATA_ROOT
 from src.data.build_dataset import load_class_map
 
 
@@ -19,6 +19,7 @@ class ConversionResult:
     skipped_existing: int = 0
     empty: int = 0
     ignored_shapes: int = 0
+    ignored_classes: int = 0
     clamped_shapes: int = 0
     errors: list[str] = field(default_factory=list)
 
@@ -30,6 +31,7 @@ class ConversionResult:
         return (
             f"转换 {self.converted} 个，跳过已有 {self.skipped_existing} 个，"
             f"空标注 {self.empty} 个，忽略非检测形状 {self.ignored_shapes} 个，"
+            f"忽略未知类别 {self.ignored_classes} 个，"
             f"裁剪越界框 {self.clamped_shapes} 个"
         )
 
@@ -107,8 +109,8 @@ def _voc_tree(base, image_path, width, height, objects):
 
 
 def convert_directory(input_dir=None, output_dir=None, root=None,
-                      overwrite=False, dry_run=False):
-    root = os.path.abspath(root or PROJECT_ROOT)
+                      overwrite=False, dry_run=False, ignore_unknown=False):
+    root = os.path.abspath(root or DATA_ROOT)
     dataset_dir = os.path.join(root, "dataset")
     input_dir = input_dir or os.path.join(dataset_dir, "labels_xanylabel")
     output_dir = output_dir or os.path.join(dataset_dir, "labels")
@@ -157,6 +159,9 @@ def convert_directory(input_dir=None, output_dir=None, root=None,
                     raise ValueError(f"第 {index + 1} 个形状不是对象")
                 label = str(shape.get("label", "")).strip()
                 if label not in name2id:
+                    if ignore_unknown:
+                        result.ignored_classes += 1
+                        continue
                     raise ValueError(f"未知类别: {label or '<空>'}")
                 converted = _shape_box(shape, width, height)
                 if converted is None:
@@ -200,6 +205,8 @@ def main(argv=None):
                         help="覆盖已有同名 XML")
     parser.add_argument("--dry-run", action="store_true",
                         help="只检查并统计，不写文件")
+    parser.add_argument("--ignore-unknown", action="store_true",
+                        help="跳过 dataset.yaml 之外的类别（COCO 预标注过滤用）")
     args = parser.parse_args(argv)
     result = convert_directory(
         input_dir=args.input,
@@ -207,6 +214,7 @@ def main(argv=None):
         root=args.root,
         overwrite=args.overwrite,
         dry_run=args.dry_run,
+        ignore_unknown=args.ignore_unknown,
     )
     for error in result.errors:
         print(f"[错误] {error}", file=sys.stderr)

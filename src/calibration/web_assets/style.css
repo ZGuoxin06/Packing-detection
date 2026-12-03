@@ -14,8 +14,7 @@
   --danger: #dc2626;
   --shadow: 0 8px 24px rgba(29, 78, 216, .07);
   --radius: 12px;
-  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-  font-size: 14px;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   color: var(--ink);
   background: var(--bg);
 }
@@ -153,7 +152,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .session-details > div { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: baseline; }
 .session-details dt { color: var(--muted); font-size: 10px; }
 .session-details dd { min-width: 0; overflow: hidden; color: #334a6d; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.mono, code, pre { font-family: Consolas, "SFMono-Regular", ui-monospace, monospace; }
+.mono, code, pre { font-family: Consolas, "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace; }
 
 .workflow-list { display: grid; gap: 6px; }
 .workflow-card {
@@ -349,7 +348,7 @@ details > summary::-webkit-details-marker { margin-right: 6px; color: var(--mute
 .logs-panel { min-width: 0; }
 .log-list { display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow-y: auto; padding-right: 3px; }
 .log-row { display: grid; grid-template-columns: 52px 36px minmax(0, 1fr); gap: 5px; color: #46587a; font-size: 9.5px; line-height: 1.4; }
-.log-row time { color: var(--muted); font-family: Consolas, monospace; }
+.log-row time { color: var(--muted); font-family: Consolas, "Microsoft YaHei UI", monospace; }
 .log-row .lv { color: var(--muted); font-size: 8px; font-weight: 700; text-transform: uppercase; }
 .log-row.warn .lv { color: var(--warn); }
 .log-row.error, .log-row.error .lv { color: var(--danger); }
@@ -375,7 +374,7 @@ details > summary::-webkit-details-marker { margin-right: 6px; color: var(--mute
 .result-list, .dual-list { display: grid; gap: 6px; }
 .result-item { display: block; width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); text-align: left; }
 .result-item:hover { border-color: #b7cdf2; background: #f2f7ff; }
-.result-item b { display: block; overflow: hidden; font-family: Consolas, monospace; font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.result-item b { display: block; overflow: hidden; font-family: Consolas, "Microsoft YaHei UI", monospace; font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
 .result-item small { display: block; margin-top: 2px; overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .dual-card { padding: 8px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); }
 .dual-card > b { font-size: 11px; }
@@ -413,7 +412,7 @@ details > summary::-webkit-details-marker { margin-right: 6px; color: var(--mute
 .dataset-list { display: grid; gap: 6px; padding: 11px 13px; overflow-y: auto; }
 .dataset-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name when" "meta when"; gap: 2px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); text-align: left; font-weight: 500; }
 .dataset-row.current { border-color: #a9c6f8; background: #eef5ff; }
-.dataset-row b { grid-area: name; overflow: hidden; color: #24385c; font-family: Consolas, monospace; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.dataset-row b { grid-area: name; overflow: hidden; color: #24385c; font-family: Consolas, "Microsoft YaHei UI", monospace; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .dataset-row .dataset-meta { grid-area: meta; color: var(--muted); font-size: 10px; }
 .dataset-row small { grid-area: when; color: var(--muted); font-size: 9px; }
 .dataset-empty { padding: 15px 12px; border: 1px dashed var(--line-strong); border-radius: 9px; color: var(--muted); text-align: center; font-size: 11px; }
@@ -483,13 +482,15 @@ details > summary::-webkit-details-marker { margin-right: 6px; color: var(--mute
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
 
+/* 统一排版：字号只在本段定义，其余规则一律引用变量。
+   --fs-sm 次要文字 / --fs-base 正文与控件 / --fs-md 区块标题
+   --fs-lg 页面品牌 / --fs-xl 统计数值 */
 :root {
-  --fs-xs: clamp(13px, .24vw + 9.5px, 17px);
-  --fs-sm: clamp(14px, .28vw + 10px, 18px);
-  --fs-base: clamp(15px, .36vw + 10px, 20px);
-  --fs-md: clamp(17px, .4vw + 11px, 22px);
-  --fs-lg: clamp(20px, .6vw + 13px, 28px);
-  --fs-xl: clamp(25px, .85vw + 15px, 36px);
+  --fs-sm: clamp(13.5px, .15vw + 11px, 16px);
+  --fs-base: clamp(15px, .3vw + 11px, 19px);
+  --fs-md: clamp(17px, .3vw + 13px, 21px);
+  --fs-lg: clamp(19px, .45vw + 14px, 25px);
+  --fs-xl: clamp(24px, .6vw + 17px, 33px);
   font-size: var(--fs-base);
 }
 body { font-size: var(--fs-base); }
@@ -499,7 +500,7 @@ body { font-size: var(--fs-base); }
   gap: clamp(12px, 1vw, 20px);
 }
 .logo { width: clamp(34px, 2.35vw, 44px); height: auto; }
-.brand h1 { font-size: var(--fs-xl); }
+.brand h1 { font-size: var(--fs-lg); }
 .chip { padding: 6px 10px; font-size: var(--fs-sm); }
 .chip.safety { padding: 5px 10px; color: #475569; background: #f1f5f9; border-color: #e2e8f0; }
 .folder-btn { padding: 6px 10px; font-size: var(--fs-sm); }
@@ -512,8 +513,7 @@ body { font-size: var(--fs-base); }
 .sidebar, .stage { gap: clamp(9px, .65vw, 14px); }
 .session-details { gap: 7px; margin-top: 11px; }
 .session-details > div { grid-template-columns: 42px minmax(0, 1fr); }
-.session-details dt { font-size: var(--fs-xs); }
-.session-details dd { font-size: var(--fs-sm); }
+.session-details dt, .session-details dd { font-size: var(--fs-sm); }
 
 .workflow-list { gap: 8px; }
 .workflow-card { grid-template-columns: 38px minmax(0, 1fr); gap: 11px; padding: 10px 12px; }
@@ -530,32 +530,31 @@ button { padding: 9px 14px; font-size: var(--fs-base); }
 button.mini-btn { padding: 5px 9px; font-size: var(--fs-sm); }
 .compact-field { grid-template-columns: 1fr 108px; }
 .diagnostics > summary { font-size: var(--fs-sm); }
-.count-label, .segmented button { font-size: var(--fs-xs); }
+.count-label, .segmented button { font-size: var(--fs-sm); }
 .site-card > select, .site-tag, .site-state, .camera-card-head b { font-size: var(--fs-sm); }
 .camera-info > summary, .camera-meta,
-.intrinsics-editor > summary, .intrinsics-grid label, .intrinsics-hint { font-size: var(--fs-xs); }
+.intrinsics-editor > summary, .intrinsics-grid label, .intrinsics-hint { font-size: var(--fs-sm); }
 .intrinsics-grid input { font-size: var(--fs-sm); }
 
 .stage-bar { min-height: clamp(48px, 3.4vw, 60px); padding: 10px 14px; }
 .viewers { gap: 10px; }
 .viewer-name { font-size: var(--fs-base); }
-.pill { font-size: var(--fs-xs); }
+.pill { font-size: var(--fs-sm); }
 .viewer-stream-state { font-size: var(--fs-sm); }
 .viewer-foot { min-height: 38px; font-size: var(--fs-sm); }
-.viewer-foot button { font-size: var(--fs-xs); }
+.viewer-foot button { font-size: var(--fs-sm); }
 .viewer-empty { font-size: var(--fs-base); }
 .capture-panel { padding: 11px 14px; }
 .capture-row { margin-bottom: 9px; }
 .progress-bar { height: 8px; }
-.progress-label { min-width: 60px; font-size: var(--fs-sm); }
+.progress-label { min-width: 64px; font-size: var(--fs-sm); }
 .inline-notice { font-size: var(--fs-sm); }
 .stage-details > summary { padding: 9px 13px; font-size: var(--fs-sm); }
 .stage-details-body .panel { padding: 11px; }
 .arm-card-head, .arm-connect input { font-size: var(--fs-sm); }
-.arm-connect button, .arm-feedback, .pose-grid span { font-size: var(--fs-xs); }
-.pose-grid b { font-size: var(--fs-sm); }
-.log-row { font-size: var(--fs-xs); }
-.log-row .lv { font-size: var(--fs-xs); }
+.arm-connect button, .arm-feedback, .pose-grid span, .pose-grid b { font-size: var(--fs-sm); }
+.log-row { grid-template-columns: 70px 48px minmax(0, 1fr); font-size: var(--fs-sm); }
+.log-row .lv { font-size: var(--fs-sm); }
 .log-empty, .result-empty { font-size: var(--fs-sm); }
 
 .stat-grid { gap: 8px; }
@@ -567,18 +566,19 @@ button.mini-btn { padding: 5px 9px; font-size: var(--fs-sm); }
 .token-block, .token-block code { font-size: var(--fs-sm); }
 .result-item { padding: 9px 10px; }
 .result-item b { font-size: var(--fs-sm); }
-.result-item small { font-size: var(--fs-xs); }
+.result-item small { font-size: var(--fs-sm); }
 .dual-card > b { font-size: var(--fs-base); }
 .dual-items span { font-size: var(--fs-sm); }
 .dual-card button { font-size: var(--fs-sm); }
 .diagnostics > summary { padding: 10px 13px; }
-.code-block { font-size: var(--fs-xs); }
+.code-block { font-size: var(--fs-sm); }
 .toast, .toast b { font-size: var(--fs-sm); }
 .modal-head h3 { font-size: var(--fs-md); }
+.icon-btn { font-size: var(--fs-md); }
 .modal-card > pre { font-size: var(--fs-sm); }
 .modal-foot { font-size: var(--fs-sm); }
 .dataset-row b { font-size: var(--fs-sm); }
-.dataset-row .dataset-meta, .dataset-row small { font-size: var(--fs-xs); }
+.dataset-row .dataset-meta, .dataset-row small { font-size: var(--fs-sm); }
 .dataset-empty, .file-summary { font-size: var(--fs-sm); }
 
 @media (max-width: 760px) {
@@ -608,7 +608,7 @@ button.mini-btn { padding: 5px 9px; font-size: var(--fs-sm); }
 .stage-camera-field select {
   width: clamp(170px, 15vw, 240px);
   padding: 6px 8px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
 }
 .stage-cam-state {
   flex: none;
@@ -617,7 +617,7 @@ button.mini-btn { padding: 5px 9px; font-size: var(--fs-sm); }
   border-radius: 999px;
   color: var(--muted);
   background: var(--soft);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 .stage-cam-state.ok {
@@ -638,7 +638,7 @@ button.mini-btn { padding: 5px 9px; font-size: var(--fs-sm); }
 #stage-connect-btn {
   flex: none;
   padding: 6px 12px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
 }
 .stage-error {
   padding: 7px 10px;

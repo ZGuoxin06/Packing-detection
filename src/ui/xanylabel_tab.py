@@ -8,6 +8,7 @@ import time
 from PyQt5.QtCore import QSettings, QTimer, QUrl, Qt, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QTextCursor
 from PyQt5.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -23,7 +24,8 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from config import PROJECT_ROOT
+from config import DATASET_DIR, DATA_ROOT, OUTPUT_DIR
+from src.data.import_dataset import import_dataset, plan_import
 from src.data.xjson_to_voc import convert_directory
 from src.ui import native_embed
 from src.ui.process_runner import launch_gui
@@ -55,6 +57,7 @@ class XAnyLabelTab(QWidget):
         self._proc = None
         self._log_handle = None
         self._profile_dir = ""
+        self._log_path = ""
         self._custom_model = ""
         self._embed_hwnd = 0
         self._embed_deadline = 0.0
@@ -70,7 +73,9 @@ class XAnyLabelTab(QWidget):
         saved_executable = self._settings.value("executable", "")
         self.exe_edit.setText(saved_executable or default_executable())
         saved_model = self._settings.value("model", "")
-        if saved_model and os.path.isfile(saved_model):
+        in_project = str(saved_model or "").startswith(
+            os.path.abspath(DATA_ROOT) + os.sep)
+        if saved_model and in_project and os.path.isfile(saved_model):
             self._custom_model = os.path.abspath(saved_model)
         self._refresh_models()
         supported = native_embed.is_supported()
@@ -125,7 +130,7 @@ class XAnyLabelTab(QWidget):
         button_row.addWidget(self.btn_start)
         self.btn_open_annotations = QPushButton("打开标注目录")
         self.btn_open_annotations.clicked.connect(
-            lambda: self._open_dir(os.path.join(PROJECT_ROOT, "dataset",
+            lambda: self._open_dir(os.path.join(DATASET_DIR,
                                                 "labels_xanylabel")))
         button_row.addWidget(self.btn_open_annotations)
         self.btn_open_profile = QPushButton("打开工具配置")
@@ -144,8 +149,9 @@ class XAnyLabelTab(QWidget):
         launch_layout.addWidget(self.status_label)
         self.launch_hint = QLabel(
             "启动后：有模型时在 X 中打开 Auto Labeling，选择 "
-            "“(User) GeYolo … YOLO ONNX”运行推理；无模型时直接手工画框。"
-            "Ctrl+S 保存到 dataset/labels_xanylabel。"
+            "“(User) GeYolo … YOLO ONNX”运行推理；选“不使用模型”时，"
+            "可在 Auto Labeling 里改用 X 内置 YOLOv8（COCO 等）自动标注，"
+            "首次使用会联网下载。Ctrl+S 保存到 dataset/labels_xanylabel。"
         )
         self.launch_hint.setWordWrap(True)
         launch_layout.addWidget(self.launch_hint)
@@ -166,7 +172,17 @@ class XAnyLabelTab(QWidget):
         self.embed_check = QCheckBox("嵌入到工作台（实验性）")
         self.embed_check.toggled.connect(self._embed_toggled)
         embed_bar.addWidget(self.embed_check)
+        self.btn_import_dataset = QPushButton("导入数据集")
+        self.btn_import_dataset.setToolTip(
+            "把外部数据集的图片/标注复制到当前项目 dataset/；"
+            "只复制不删除，同名跳过")
+        self.btn_import_dataset.clicked.connect(self._import_dataset)
+        embed_bar.addWidget(self.btn_import_dataset)
         embed_bar.addStretch(1)
+        self.ignore_unknown_check = QCheckBox("忽略未知类别")
+        self.ignore_unknown_check.setToolTip(
+            "COCO 等内置模型预标注时，跳过不在 dataset.yaml 里的类别")
+        embed_bar.addWidget(self.ignore_unknown_check)
         self.overwrite_check = QCheckBox("覆盖同名")
         embed_bar.addWidget(self.overwrite_check)
         self.btn_convert_quick = QPushButton("转换 VOC")
@@ -174,7 +190,7 @@ class XAnyLabelTab(QWidget):
         embed_bar.addWidget(self.btn_convert_quick)
         self.btn_open_ann_quick = QPushButton("标注目录")
         self.btn_open_ann_quick.clicked.connect(
-            lambda: self._open_dir(os.path.join(PROJECT_ROOT, "dataset",
+            lambda: self._open_dir(os.path.join(DATASET_DIR,
                                                 "labels_xanylabel")))
         embed_bar.addWidget(self.btn_open_ann_quick)
         self.btn_toggle_setup = QPushButton("配置")
@@ -210,7 +226,7 @@ class XAnyLabelTab(QWidget):
         self.model_combo.clear()
         self.model_combo.addItem("不使用模型（纯手工标注）", None)
         for path in list_onnx_models():
-            self.model_combo.addItem(os.path.relpath(path, PROJECT_ROOT), path)
+            self.model_combo.addItem(os.path.relpath(path, DATA_ROOT), path)
         if self._custom_model and os.path.isfile(self._custom_model):
             index = self.model_combo.findData(self._custom_model)
             if index < 0:
@@ -240,7 +256,7 @@ class XAnyLabelTab(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择 ONNX 预标注模型",
-            os.path.join(PROJECT_ROOT, "weights"),
+            os.path.join(DATA_ROOT, "weights"),
             "ONNX 模型 (*.onnx);;所有文件 (*)",
         )
         if not path:
@@ -274,6 +290,7 @@ class XAnyLabelTab(QWidget):
 
         self._remember_executable(executable)
         self._profile_dir = config.profile_dir
+        self._log_path = config.log_path
         self.btn_open_profile.setEnabled(True)
         self._embed_hwnd = 0
         self._embed_failed_logged = False
@@ -292,7 +309,7 @@ class XAnyLabelTab(QWidget):
         try:
             self._proc = launch_gui(
                 config.args,
-                cwd=PROJECT_ROOT,
+                cwd=DATA_ROOT,
                 env=config.env,
                 stdout=self._log_handle,
                 stderr=subprocess.STDOUT,
@@ -441,10 +458,39 @@ class XAnyLabelTab(QWidget):
         self._apply_setup_visibility()
         QTimer.singleShot(0, self._resize_embedded)
 
+    def _import_dataset(self):
+        source = QFileDialog.getExistingDirectory(
+            self, "选择数据集文件夹", DATA_ROOT)
+        if not source:
+            return
+        images, xmls, jsons, txts = plan_import(source)
+        if not any((images, xmls, jsons, txts)):
+            QMessageBox.information(
+                self, "没有可导入文件",
+                "该文件夹里没有找到图片或标注文件。\n"
+                "支持 <目录>/images + <目录>/labels 或图片/标注同目录。")
+            return
+        text = (
+            f"图片 {len(images)}，VOC XML {len(xmls)}，"
+            f"X JSON {len(jsons)}，YOLO TXT {len(txts)}\n\n"
+            "复制到当前项目 dataset/，同名文件跳过，源文件不删除。继续？")
+        if QMessageBox.question(self, "导入数据集", text) != QMessageBox.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            result = import_dataset(source, DATASET_DIR)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._append_log(result.summary() + "\n")
+        QMessageBox.information(
+            self, "导入完成",
+            result.summary() + "\n\nX 若已打开，请重启或刷新文件列表。")
+
     def _convert_annotations(self):
         try:
             result = convert_directory(
-                overwrite=self.overwrite_check.isChecked())
+                overwrite=self.overwrite_check.isChecked(),
+                ignore_unknown=self.ignore_unknown_check.isChecked())
         except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "转换失败", str(exc))
             return
@@ -475,8 +521,8 @@ class XAnyLabelTab(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def _open_log(self):
-        path = os.path.join(PROJECT_ROOT, "output", "xanylabeling",
-                            "xanylabeling.log")
+        path = self._log_path or os.path.join(
+            OUTPUT_DIR, "xanylabeling", "xanylabeling.log")
         if not os.path.isfile(path):
             QMessageBox.information(self, "尚无日志", "请先启动一次 X-AnyLabeling。")
             return
@@ -494,3 +540,32 @@ class XAnyLabelTab(QWidget):
             native_embed.detach(self._embed_hwnd)
             self._embed_hwnd = 0
         self._close_log()
+
+    def stop_process(self):
+        """停止 X-AnyLabeling 进程（Windows 下连同其 python 子进程）。"""
+        proc = self._proc
+        self._proc = None
+        self._timer.stop()
+        self._embed_waiting = False
+        if self._embed_hwnd:
+            native_embed.detach(self._embed_hwnd)
+            self._embed_hwnd = 0
+        self._close_log()
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                proc.terminate()
+            proc.wait(timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        self.status_label.setText("X-AnyLabeling 已停止")
+        self._append_log("已停止 X-AnyLabeling\n")

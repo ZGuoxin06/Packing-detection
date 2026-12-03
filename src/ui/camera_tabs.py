@@ -9,7 +9,7 @@ from PyQt5.QtWidgets import (QFileDialog, QHBoxLayout, QLabel,
                              QLineEdit, QMessageBox, QPushButton,
                              QSizePolicy, QVBoxLayout, QWidget)
 
-from config import PROJECT_ROOT
+from config import DATA_ROOT
 from src.ui.camera_grid import CameraGrid
 from src.ui.process_runner import project_root_from_env
 
@@ -60,7 +60,7 @@ class CollectTab(QWidget):
             root.addWidget(button)
 
     def _output_dir(self):
-        root = project_root_from_env() or PROJECT_ROOT
+        root = project_root_from_env() or DATA_ROOT
         return os.path.join(root, "dataset", "images")
 
     IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp")

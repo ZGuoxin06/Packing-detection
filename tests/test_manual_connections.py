@@ -128,6 +128,9 @@ class ManualConnectionTests(unittest.TestCase):
             window = MainWindow()
             try:
                 self.assertEqual(window.tabs.count(), 4)
+                self.assertEqual(window.btn_new_project.text(), "新建项目")
+                self.assertEqual(window.btn_open_project.text(), "打开项目")
+                self.assertEqual(window.btn_save_project.text(), "保存项目")
                 self.assertIs(window.train_tab.cam, cam)
                 self.assertIs(window.calib_tab.camera_hub, window.camera_hub)
                 for index in range(window.tabs.count()):

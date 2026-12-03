@@ -7,7 +7,7 @@ import sys
 
 from PyQt5.QtCore import QObject, QProcess, QProcessEnvironment, pyqtSignal
 
-from config import PROJECT_ROOT
+from config import DATA_ROOT, PROJECT_ROOT
 
 
 PROJECT_ROOT_ENV = "GETYOLO_PROJECT_ROOT"
@@ -17,18 +17,26 @@ def project_root_from_env():
     return os.getenv(PROJECT_ROOT_ENV)
 
 
+def _merge_pythonpath(current):
+    """代码根置于 PYTHONPATH 最前：子进程 cwd 是项目数据目录时仍能 import src。"""
+    parts = [PROJECT_ROOT]
+    parts += [item for item in (current or "").split(os.pathsep)
+              if item and os.path.normcase(item) != os.path.normcase(PROJECT_ROOT)]
+    return os.pathsep.join(parts)
+
+
 def _child_env():
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    root = project_root_from_env() or PROJECT_ROOT
-    env[PROJECT_ROOT_ENV] = root
+    env[PROJECT_ROOT_ENV] = project_root_from_env() or DATA_ROOT
     return env
 
 
 def launch_console(args, cwd=None):
     """弹出独立控制台窗口运行交互式脚本（标定需要 OpenCV 窗口 + input 交互）。"""
     env = _child_env()
+    env["PYTHONPATH"] = _merge_pythonpath(env.get("PYTHONPATH"))
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
     return subprocess.Popen(args, cwd=cwd, env=env, creationflags=flags)
 
@@ -63,8 +71,8 @@ class ProcessLogger(QObject):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONUTF8", "1")
         env.insert("PYTHONIOENCODING", "utf-8")
-        root = project_root_from_env() or PROJECT_ROOT
-        env.insert(PROJECT_ROOT_ENV, root)
+        env.insert(PROJECT_ROOT_ENV, project_root_from_env() or DATA_ROOT)
+        env.insert("PYTHONPATH", _merge_pythonpath(env.value("PYTHONPATH", "")))
         self._proc.setProcessEnvironment(env)
         if cwd:
             self._proc.setWorkingDirectory(cwd)

@@ -327,7 +327,8 @@ class CameraHub:
                     return False
 
                 if not connected:
-                    channel.last_error = "相机连接失败"
+                    channel.last_error = (str(getattr(camera, "last_error", "") or "")
+                                          or "相机连接失败")
                     return False
 
                 with self._lock:

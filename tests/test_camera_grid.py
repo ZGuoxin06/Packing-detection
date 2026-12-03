@@ -268,6 +268,27 @@ class CameraGridTests(unittest.TestCase):
             workspace.stop()
             workspace.close()
 
+    def test_webcam_scan_selects_camera_when_current_source_unusable(self):
+        settings = MemorySettings()
+        unavailable = {"available": False, "sdk_path": "",
+                       "dll_path": "", "error": "missing"}
+        with patch("src.ui.camera_grid.sdk_status", return_value=unavailable):
+            workspace = self.make_workspace(settings)
+        grid = workspace.camera_tab
+        try:
+            self.assertEqual(grid.cards[0].camera_id, "cam_a")
+            self.assertFalse(grid._sdk_available_for("cam_a"))
+            grid._webcams_found([(1, 640, 480)])
+            self.assertEqual(grid._assignments[0], "webcam_1")
+            self.assertEqual(grid.cards[0].camera_id, "webcam_1")
+            self.assertIn("已选择", grid.webcam_scan_status.text())
+            self.assertIn("点击", grid.webcam_scan_status.text())
+            self.assertEqual(
+                sum(d.connect_calls for d in self.hub.devices.values()), 0)
+        finally:
+            workspace.stop()
+            workspace.close()
+
     def test_saved_webcam_is_registered_without_probe(self):
         settings = MemorySettings()
         settings.values["webcams"] = ["2"]

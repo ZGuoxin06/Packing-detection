@@ -14,6 +14,7 @@ import cv2
 # 将项目根目录加入模块搜索路径（本文件位于 src/data/ 下）
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+from config import DATASET_DIR  # noqa: E402
 from src.cameras import create_camera  # noqa: E402
 
 
@@ -80,7 +81,7 @@ def main():
     print("=" * 60)
 
     # 创建输出目录
-    output_dir = "dataset/images"
+    output_dir = os.path.join(DATASET_DIR, "images")
     os.makedirs(output_dir, exist_ok=True)
 
     # 连接相机（型号与参数取自 config/cameras.json 的 primary_2d）

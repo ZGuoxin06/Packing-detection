@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import yaml
 
-from config import PROJECT_ROOT, YOLO_IMG_SZ
+from config import DATA_ROOT, OUTPUT_DIR, PROJECT_ROOT, YOLO_IMG_SZ
 from src.data.build_dataset import load_class_map
 
 
@@ -21,6 +21,7 @@ DEFAULT_EXECUTABLE = (
 class LaunchConfig:
     args: list[str]
     env: dict[str, str]
+    home_dir: str
     profile_dir: str
     annotation_dir: str
     app_config_path: str
@@ -31,7 +32,7 @@ class LaunchConfig:
 
 
 def list_onnx_models(root=None):
-    root = os.path.abspath(root or PROJECT_ROOT)
+    root = os.path.abspath(root or DATA_ROOT)
     weights_dir = os.path.join(root, "weights")
     models = []
     if os.path.isdir(weights_dir):
@@ -57,7 +58,7 @@ def default_executable(env=None):
 
 
 def ordered_class_names(root=None):
-    root = os.path.abspath(root or PROJECT_ROOT)
+    root = os.path.abspath(root or DATA_ROOT)
     yaml_path = os.path.join(root, "dataset", "dataset.yaml")
     name2id = load_class_map(yaml_path)
     ids = sorted(name2id.values())
@@ -82,8 +83,31 @@ def _write_yaml(path, data):
         yaml.safe_dump(data, handle, allow_unicode=True, sort_keys=False)
 
 
-def prepare_launch(executable, model_path=None, root=None):
-    root = os.path.abspath(root or PROJECT_ROOT)
+def _profile_scope(root):
+    """项目配置目录名：旧布局为 legacy，其余取数据根目录名。"""
+    if os.path.abspath(root) == os.path.abspath(PROJECT_ROOT):
+        return "legacy"
+    name = os.path.basename(os.path.abspath(root).rstrip("\\/")) or "project"
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name) or "project"
+
+
+def _load_user_config(home_dir):
+    """读取 X 自己保存的 ~/.anylabelingrc（语言/主题/自动保存等）。
+
+    X 把界面设置写进这个文件，但启动时只加载 --config 指向的 app_config；
+    不合并的话，改语言等设置会在重启后被默认值覆盖。
+    """
+    path = os.path.join(home_dir, ".anylabelingrc")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {}
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def prepare_launch(executable, model_path=None, root=None, work_dir=None):
+    root = os.path.abspath(root or DATA_ROOT)
     executable = os.path.abspath(os.path.expanduser(executable))
     if not os.path.isfile(executable):
         raise FileNotFoundError(f"未找到 X-AnyLabeling: {executable}")
@@ -93,15 +117,19 @@ def prepare_launch(executable, model_path=None, root=None):
             raise FileNotFoundError(f"未找到 ONNX 模型: {model_path}")
 
     classes = ordered_class_names(root)
-    work_dir = os.path.join(root, "output", "xanylabeling")
-    profile_dir = os.path.join(work_dir, "profile")
+    work_dir = work_dir or os.path.join(OUTPUT_DIR, "xanylabeling")
+    # 模型缓存（anylabeling_data）是机器级资源，所有项目共用；
+    # app_config/labels/模型配置/日志按项目生成。
+    home_dir = os.path.join(work_dir, "home")
+    profile_dir = os.path.join(work_dir, "projects", _profile_scope(root))
     annotation_dir = os.path.join(root, "dataset", "labels_xanylabel")
     images_dir = os.path.join(root, "dataset", "images")
     labels_path = os.path.join(profile_dir, "labels.txt")
     app_config_path = os.path.join(profile_dir, "app_config.yaml")
-    log_path = os.path.join(work_dir, "xanylabeling.log")
+    log_path = os.path.join(profile_dir, "xanylabeling.log")
     os.makedirs(profile_dir, exist_ok=True)
     os.makedirs(annotation_dir, exist_ok=True)
+    os.makedirs(home_dir, exist_ok=True)
 
     with open(labels_path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(classes) + "\n")
@@ -134,7 +162,9 @@ def prepare_launch(executable, model_path=None, root=None):
     else:
         display_name = "纯手工标注（无预标注模型）"
 
-    _write_yaml(app_config_path, {"custom_models": custom_models})
+    app_config = _load_user_config(home_dir)
+    app_config["custom_models"] = custom_models
+    _write_yaml(app_config_path, app_config)
 
     args = [
         executable,
@@ -148,14 +178,15 @@ def prepare_launch(executable, model_path=None, root=None):
         "--logger-level", "info",
     ]
     env = {
-        "USERPROFILE": profile_dir,
-        "HOME": profile_dir,
+        "USERPROFILE": home_dir,
+        "HOME": home_dir,
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
     }
     return LaunchConfig(
         args=args,
         env=env,
+        home_dir=home_dir,
         profile_dir=profile_dir,
         annotation_dir=annotation_dir,
         app_config_path=app_config_path,
