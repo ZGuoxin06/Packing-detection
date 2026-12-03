@@ -79,7 +79,6 @@
           <label for="side-select">目标臂</label>
           <select id="side-select"><option value="left">左臂基座</option><option value="right">右臂基座</option></select>
         </div>
-        <p class="selection-note" id="selection-note"></p>
       </section>
 
       <section class="panel">
@@ -100,10 +99,8 @@
             <button type="button" data-count="4">4</button>
           </div>
         </div>
-        <p class="footnote">Site 表示相机安装位置；流程按 Site 选用相机，目标臂独立选择。</p>
         <div id="site-list" class="site-list"></div>
         <div class="field compact-field"><label for="board-pitch">板点距（mm）</label><input id="board-pitch" type="number" min="0.5" max="500" step="0.01" value="8"></div>
-        <p class="footnote" id="pose-source-note">位姿源：自动</p>
         <div id="camera-list" class="camera-list"></div>
       </section>
 
@@ -121,8 +118,7 @@
             <button class="mini-btn" id="auto-sim-cancel" type="button">取消</button>
           </div>
           <pre id="auto-sim-status" class="code-block">尚未运行</pre>
-          <pre id="auto-preview-result" class="code-block">仅展示历史样本，不可执行。</pre>
-          <p class="footnote">模拟仅生成数学位姿，不代表视觉、碰撞或真机精度。</p>
+          <pre id="auto-preview-result" class="code-block"></pre>
         </div>
       </details>
     </aside>

@@ -341,9 +341,7 @@
         text.className = 'wf-text';
         const title = document.createElement('b');
         title.textContent = wf.label || key;
-        const sub = document.createElement('span');
-        sub.textContent = wf.subtitle || wf.description || '';
-        text.append(title, sub);
+        text.append(title);
         button.append(icon, text);
         button.addEventListener('click', () => chooseWorkflow(key));
         list.append(button);
@@ -481,12 +479,6 @@
       side: applied.side || ''
     });
     ui.dirty = Boolean(ui.workflow) && ui.pendingKey !== ui.appliedKey;
-    const siteA = ui.siteA ? siteSelectionLabel(ui.siteA) : '未选择 Site';
-    const siteB = ui.siteB ? siteSelectionLabel(ui.siteB) : '未选择第二 Site';
-    const note = isCompose() ? '组合已有结果，不需要实时相机。'
-      : ui.workflow === 'stereo' ? `${siteA} ↔ ${siteB}`
-      : `${siteA} → ${ui.side === 'left' ? '左' : '右'}臂${ui.workflow === 'eye_in_hand' ? ' TCP' : '基座'}`;
-    $('selection-note').textContent = ui.selecting ? '正在应用配置…' : ui.dirty ? `${note}（待应用）` : note;
   }
 
   let selectQueue = Promise.resolve();
@@ -565,7 +557,6 @@
     $('session-dir').title = session.dir || '';
     $('session-records').textContent = `${session.records || 0} / ${session.next_sample ?? '—'}`;
     $('session-badge').textContent = session.dir ? '已载入' : '未载入';
-    $('pose-source-note').textContent = `位姿源：${ui.state.pose_source || '自动'}`;
   }
 
   function createCameraCard(id) {
